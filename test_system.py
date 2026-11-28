@@ -899,6 +899,159 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertIn("expiry_alerts", checkout_json)
         self.assertTrue(any(a["name"] == expiring_name for a in checkout_json["expiry_alerts"]))
 
+    def test_21_product_batch_management_and_fefo(self):
+        """Test Product Batch / Lot management, FEFO depletion order, recall quarantine, and RBAC."""
+        import uuid
+        from datetime import date, timedelta
+        unique_suffix = uuid.uuid4().hex[:6]
+        product_name = f"BatchTestBerry_{unique_suffix}"
+
+        d_early = (date.today() + timedelta(days=5)).isoformat()
+        d_mid = (date.today() + timedelta(days=20)).isoformat()
+        d_late = (date.today() + timedelta(days=60)).isoformat()
+
+        # 1. Product creation automatically seeds opening batch
+        init_res = database.create_product(
+            name=product_name, price=50.0, stock=10, category="Fruits",
+            expiry_date=d_mid, batch_number=f"LOT-MID-{unique_suffix}"
+        )
+        self.assertTrue(init_res["success"])
+
+        batches_res = database.get_product_batches(product_name=product_name)
+        self.assertTrue(batches_res["success"])
+        self.assertEqual(len(batches_res["batches"]), 1)
+        b_mid = batches_res["batches"][0]
+        self.assertEqual(b_mid["batch_number"], f"LOT-MID-{unique_suffix}")
+        self.assertEqual(b_mid["quantity"], 10)
+        self.assertEqual(b_mid["initial_quantity"], 10)
+        self.assertEqual(b_mid["status"], "active")
+
+        # 2. Add an earlier expiring batch (d_early) and a later expiring batch (d_late)
+        early_res = database.create_product_batch(
+            product_name=product_name,
+            batch_number=f"LOT-EARLY-{unique_suffix}",
+            quantity=15,
+            unit_cost=30.0,
+            expiry_date=d_early,
+            supplier_name="Berry Farms",
+            notes="Chilled transport"
+        )
+        self.assertTrue(early_res["success"])
+
+        late_res = database.create_product_batch(
+            product_name=product_name,
+            batch_number=f"LOT-LATE-{unique_suffix}",
+            quantity=20,
+            unit_cost=32.0,
+            expiry_date=d_late,
+            supplier_name="Global Fresh"
+        )
+        self.assertTrue(late_res["success"])
+
+        # Check total product stock is 10 + 15 + 20 = 45
+        prod_data = database.get_product(product_name)
+        self.assertEqual(prod_data["stock"], 45)
+
+        # 3. FEFO Checkout test:
+        # We order 20 units.
+        # FEFO order:
+        # 1st: LOT-EARLY (15 units) -> fully depleted (0 remaining)
+        # 2nd: LOT-MID (10 units) -> 5 units consumed (5 remaining)
+        # 3rd: LOT-LATE (20 units) -> untouched (20 remaining)
+        buyer_client = app.test_client()
+        buyer_client.post("/api/cart/add", json={"item": product_name, "qty": 20})
+        chk_res = buyer_client.post("/api/checkout", json={"payment_method": "Cash", "tender_amount": 1000.0})
+        self.assertEqual(chk_res.status_code, 200)
+
+        # Verify batch states after checkout
+        batches_after = {b["batch_number"]: b for b in database.get_product_batches(product_name=product_name)["batches"]}
+        b_early_after = batches_after[f"LOT-EARLY-{unique_suffix}"]
+        b_mid_after = batches_after[f"LOT-MID-{unique_suffix}"]
+        b_late_after = batches_after[f"LOT-LATE-{unique_suffix}"]
+
+        self.assertEqual(b_early_after["quantity"], 0)
+        self.assertEqual(b_early_after["status"], "depleted")
+
+        self.assertEqual(b_mid_after["quantity"], 5)
+        self.assertEqual(b_mid_after["status"], "active")
+
+        self.assertEqual(b_late_after["quantity"], 20)
+        self.assertEqual(b_late_after["status"], "active")
+
+        # Total stock should now be 25
+        prod_after_chk = database.get_product(product_name)
+        self.assertEqual(prod_after_chk["stock"], 25)
+        # Active batch on product should point to LOT-MID
+        self.assertEqual(prod_after_chk["batch_number"], f"LOT-MID-{unique_suffix}")
+        self.assertEqual(prod_after_chk["expiry_date"], d_mid)
+
+        # 4. Batch Adjustment
+        adj_res = database.adjust_product_batch(
+            batch_id=b_late_after["id"],
+            new_quantity=18,
+            reason="Damaged units in bin",
+            actor="Auditor"
+        )
+        self.assertTrue(adj_res["success"])
+        self.assertEqual(adj_res["new_quantity"], 18)
+        self.assertEqual(adj_res["delta"], -2)
+
+        prod_after_adj = database.get_product(product_name)
+        self.assertEqual(prod_after_adj["stock"], 23)
+
+        # 5. Batch Recall / Quarantine:
+        # Recall LOT-MID (which currently has 5 units)
+        recall_res = database.recall_product_batch(
+            batch_id=b_mid_after["id"],
+            reason="Foreign particulate contamination",
+            actor="QualityManager"
+        )
+        self.assertTrue(recall_res["success"])
+        self.assertEqual(recall_res["quarantined_qty"], 5)
+
+        # Product stock should be decreased by 5 to isolate recalled goods from sale
+        prod_after_recall = database.get_product(product_name)
+        self.assertEqual(prod_after_recall["stock"], 18) # 23 - 5 = 18
+        # Active batch should now advance to LOT-LATE
+        self.assertEqual(prod_after_recall["batch_number"], f"LOT-LATE-{unique_suffix}")
+        self.assertEqual(prod_after_recall["expiry_date"], d_late)
+
+        # Recalled batch cannot be checked out
+        recalled_batch_info = database.get_product_batch_by_id(b_mid_after["id"])
+        self.assertEqual(recalled_batch_info["status"], "recalled")
+
+        # 6. REST API & RBAC
+        # Guest blocked
+        self.assertEqual(self.client.get("/api/admin/batches").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/batches", json={"product_name": product_name, "batch_number": "T1", "quantity": 5}).status_code, 403)
+
+        # Cashier can view batches but not modify/recall/adjust
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        cashier_get = self.client.get(f"/api/admin/batches?product={product_name}")
+        self.assertEqual(cashier_get.status_code, 200)
+        cashier_adjust = self.client.post(f"/api/admin/batches/{b_late_after['id']}/adjust", json={"new_quantity": 10, "reason": "No auth"})
+        self.assertEqual(cashier_adjust.status_code, 403)
+        self.client.post("/api/admin/logout")
+
+        # Admin login
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        admin_get = self.client.get(f"/api/admin/batches?product={product_name}")
+        self.assertEqual(admin_get.status_code, 200)
+        admin_data = admin_get.get_json()
+        self.assertTrue(admin_data["success"])
+        self.assertIn("telemetry", admin_data)
+
+        # Admin write off remaining stock of LOT-LATE
+        writeoff_res = self.client.post(f"/api/admin/batches/{b_late_after['id']}/write_off", json={"reason": "Sample testing writeoff"})
+        self.assertEqual(writeoff_res.status_code, 200)
+        writeoff_json = writeoff_res.get_json()
+        self.assertTrue(writeoff_json["success"])
+        self.assertEqual(writeoff_json["written_off_qty"], 18)
+
+        # Product stock should now be 0
+        prod_final = database.get_product(product_name)
+        self.assertEqual(prod_final["stock"], 0)
+
 
 if __name__ == "__main__":
     unittest.main()

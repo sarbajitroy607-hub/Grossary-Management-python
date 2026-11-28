@@ -300,6 +300,63 @@ class PurchaseOrderLine(Base):
                 "unit_cost": float(self.unit_cost or 0)}
 
 
+class ProductBatch(Base):
+    """
+    Tracks distinct inventory lots/batches per product with manufacturing and expiry dates,
+    procurement cost, supplier linkage, and lifecycle states (active, depleted, recalled).
+    """
+    __tablename__ = "product_batches"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    product_name = Column(String(100), nullable=False, index=True)
+    batch_number = Column(String(64), nullable=False, index=True)
+    quantity = Column(Integer, nullable=False, default=0)
+    initial_quantity = Column(Integer, nullable=False, default=0)
+    purchase_cost = Column(Float, nullable=False, default=0.0)
+    manufacturing_date = Column(String(10), nullable=True)
+    expiry_date = Column(String(10), nullable=True, index=True)
+    supplier_name = Column(String(120), nullable=True)
+    status = Column(String(20), nullable=False, default="active")  # active, depleted, recalled, quarantined
+    notes = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        days_to_expiry = None
+        expiry_status = "NOT_SET"
+        if self.expiry_date:
+            try:
+                exp_d = datetime.strptime(str(self.expiry_date).strip(), "%Y-%m-%d").date()
+                days_to_expiry = (exp_d - date.today()).days
+                if days_to_expiry < 0:
+                    expiry_status = "EXPIRED"
+                elif days_to_expiry <= 7:
+                    expiry_status = "EXPIRING_SOON"
+                else:
+                    expiry_status = "GOOD"
+            except Exception:
+                pass
+
+        return {
+            "id": self.id,
+            "product_name": self.product_name,
+            "display_name": self.product_name.capitalize(),
+            "batch_number": self.batch_number,
+            "quantity": int(self.quantity),
+            "initial_quantity": int(self.initial_quantity),
+            "purchase_cost": float(self.purchase_cost or 0),
+            "manufacturing_date": self.manufacturing_date or "",
+            "expiry_date": self.expiry_date or "",
+            "days_to_expiry": days_to_expiry,
+            "expiry_status": expiry_status,
+            "supplier_name": self.supplier_name or "",
+            "status": self.status,
+            "notes": self.notes or "",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else "",
+        }
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -586,6 +643,18 @@ def create_product(name, price, stock, category="General", sku=None, barcode=Non
         if stock_val:
             db.add(InventoryMovement(product_name=clean_name, quantity_delta=stock_val,
                    quantity_after=stock_val, movement_type="opening", reason="Initial product stock"))
+            b_num = batch_clean or f"INIT-{datetime.now().strftime('%y%m%d%H%M')}"
+            db.add(ProductBatch(
+                product_name=clean_name,
+                batch_number=b_num,
+                quantity=stock_val,
+                initial_quantity=stock_val,
+                purchase_cost=cost_val,
+                expiry_date=exp_clean or None,
+                status="active",
+                notes="Initial opening inventory batch"
+            ))
+            prod.batch_number = b_num
         return {"success": True, "product": prod.to_dict(), "message": f"'{clean_name.capitalize()}' created successfully!"}
 
 
@@ -1309,6 +1378,49 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
             prod.updated_at = datetime.now(timezone.utc)
             db.add(InventoryMovement(product_name=item["name"], quantity_delta=-item["qty"],
                    quantity_after=prod.stock, movement_type="sale", reason="Completed checkout", reference=str(session_id)))
+
+            # FEFO / FIFO Batch Stock Depletion
+            needed_batch_qty = item["qty"]
+            active_batches = db.query(ProductBatch).filter(
+                ProductBatch.product_name == prod.name,
+                ProductBatch.status == "active",
+                ProductBatch.quantity > 0
+            ).all()
+
+            # FEFO: earliest expiry first; batches with no expiry come after (FIFO by id)
+            active_batches.sort(key=lambda b: (
+                1 if not b.expiry_date else 0,
+                b.expiry_date or "",
+                b.id
+            ))
+
+            for b in active_batches:
+                if needed_batch_qty <= 0:
+                    break
+                deduct_qty = min(b.quantity, needed_batch_qty)
+                b.quantity -= deduct_qty
+                needed_batch_qty -= deduct_qty
+                if b.quantity == 0:
+                    b.status = "depleted"
+                b.updated_at = datetime.now(timezone.utc)
+
+            # Update product's active batch & expiry to next available batch
+            remaining_batches = [b for b in active_batches if b.quantity > 0]
+            if not remaining_batches:
+                remaining_batches = db.query(ProductBatch).filter(
+                    ProductBatch.product_name == prod.name,
+                    ProductBatch.status == "active",
+                    ProductBatch.quantity > 0
+                ).all()
+            if remaining_batches:
+                remaining_batches.sort(key=lambda b: (
+                    1 if not b.expiry_date else 0,
+                    b.expiry_date or "",
+                    b.id
+                ))
+                prod.batch_number = remaining_batches[0].batch_number
+                if remaining_batches[0].expiry_date:
+                    prod.expiry_date = remaining_batches[0].expiry_date
             if prod.stock <= prod.min_stock:
                 low_stock_alerts.append({
                     "name": prod.name,
@@ -1512,6 +1624,20 @@ def receive_purchase_order(order_id, receipts):
             if not product: return {"success": False, "message": f"Product '{line.product_name}' is unavailable."}
             line.received_qty += qty; product.stock += qty; product.purchase_cost = line.unit_cost; product.updated_at = datetime.now(timezone.utc)
             db.add(InventoryMovement(product_name=product.name, quantity_delta=qty, quantity_after=product.stock, movement_type="purchase_receipt", reason=f"Received against {order.reference}", reference=order.reference))
+
+            # Automatically track received stock in ProductBatch
+            po_batch_num = f"PO-{order.reference}-{line.id}"
+            db.add(ProductBatch(
+                product_name=product.name,
+                batch_number=po_batch_num,
+                quantity=qty,
+                initial_quantity=qty,
+                purchase_cost=line.unit_cost,
+                expiry_date=product.expiry_date,
+                status="active",
+                notes=f"Auto-receipt from Purchase Order {order.reference}"
+            ))
+            product.batch_number = po_batch_num
             changes.append(f"{qty} × {product.name}")
         if not changes: return {"success": False, "message": "Enter a quantity greater than zero."}
         order.status = "received" if all(line.received_qty == line.ordered_qty for line in lines.values()) else "partial"
@@ -1777,6 +1903,337 @@ def markdown_product_price(name, discount_percent=20):
             "new_price": new_price,
             "discount_percent": disc,
             "product": prod.to_dict()
+        }
+
+
+# ── Product Batch Management Operations ─────────────────────────────
+def create_product_batch(product_name, batch_number, quantity, expiry_date=None,
+                         purchase_cost=0.0, manufacturing_date=None, supplier_name=None, notes=None,
+                         unit_cost=None):
+    """
+    Register a newly received or manufactured inventory batch for a product.
+    Updates the product's total inventory count and logs an InventoryMovement record.
+    """
+    if unit_cost is not None and (purchase_cost is None or purchase_cost == 0.0):
+        purchase_cost = unit_cost
+
+    clean_pname = str(product_name or "").lower().strip()
+    clean_batch = str(batch_number or "").strip()
+    if not clean_pname:
+        return {"success": False, "message": "Product name is required."}
+    if not clean_batch:
+        return {"success": False, "message": "Batch/Lot number is required."}
+
+    try:
+        qty_val = int(quantity)
+    except (ValueError, TypeError):
+        return {"success": False, "message": "Valid batch quantity is required."}
+    if qty_val <= 0:
+        return {"success": False, "message": "Batch quantity must be greater than zero."}
+
+    cost_val = 0.0
+    if purchase_cost is not None:
+        try:
+            cost_val = float(purchase_cost)
+            if cost_val < 0:
+                return {"success": False, "message": "Purchase cost cannot be negative."}
+        except (ValueError, TypeError):
+            return {"success": False, "message": "Invalid purchase cost."}
+
+    exp_clean = str(expiry_date).strip() if expiry_date else None
+    if exp_clean:
+        try:
+            datetime.strptime(exp_clean, "%Y-%m-%d")
+        except ValueError:
+            return {"success": False, "message": "Expiry date must be in YYYY-MM-DD format."}
+
+    mfg_clean = str(manufacturing_date).strip() if manufacturing_date else None
+    if mfg_clean:
+        try:
+            datetime.strptime(mfg_clean, "%Y-%m-%d")
+        except ValueError:
+            return {"success": False, "message": "Manufacturing date must be in YYYY-MM-DD format."}
+
+    with get_db() as db:
+        prod = db.query(Product).filter(Product.name == clean_pname).with_for_update().first()
+        if not prod:
+            return {"success": False, "message": f"Product '{clean_pname.capitalize()}' does not exist in catalog."}
+
+        # Check for duplicate batch number under this product
+        existing = db.query(ProductBatch).filter(
+            ProductBatch.product_name == clean_pname,
+            ProductBatch.batch_number == clean_batch
+        ).first()
+        if existing:
+            return {"success": False, "message": f"Batch '{clean_batch}' already exists for product '{clean_pname.capitalize()}'."}
+
+        new_batch = ProductBatch(
+            product_name=clean_pname,
+            batch_number=clean_batch,
+            quantity=qty_val,
+            initial_quantity=qty_val,
+            purchase_cost=cost_val if cost_val > 0 else float(prod.purchase_cost or 0),
+            manufacturing_date=mfg_clean or None,
+            expiry_date=exp_clean or None,
+            supplier_name=str(supplier_name or "").strip() or None,
+            status="active",
+            notes=str(notes or "").strip() or None
+        )
+        db.add(new_batch)
+
+        # Increment product stock
+        prod.stock += qty_val
+        if cost_val > 0:
+            prod.purchase_cost = cost_val
+        prod.batch_number = clean_batch
+        if exp_clean and (not prod.expiry_date or exp_clean < prod.expiry_date):
+            prod.expiry_date = exp_clean
+        prod.updated_at = datetime.now(timezone.utc)
+
+        db.add(InventoryMovement(
+            product_name=prod.name,
+            quantity_delta=qty_val,
+            quantity_after=prod.stock,
+            movement_type="batch_receipt",
+            reason=f"Batch {clean_batch} created",
+            reference=clean_batch
+        ))
+
+        return {
+            "success": True,
+            "message": f"Batch '{clean_batch}' registered with {qty_val} units for '{prod.name.capitalize()}'. New stock: {prod.stock}.",
+            "batch": new_batch.to_dict(),
+            "product": prod.to_dict()
+        }
+
+
+def get_product_batches(product_name=None, status=None, limit=100):
+    """
+    Retrieve product batches with optional filtering by product or lifecycle status.
+    Provides batch summary metrics (active, depleted, recalled, total units).
+    """
+    with get_db() as db:
+        query = db.query(ProductBatch)
+        if product_name:
+            query = query.filter(ProductBatch.product_name == str(product_name).strip().lower())
+        if status:
+            query = query.filter(ProductBatch.status == str(status).strip().lower())
+
+        batches = query.order_by(ProductBatch.created_at.desc()).limit(int(limit)).all()
+        batch_dicts = [b.to_dict() for b in batches]
+
+        # Calculate high-level summary telemetry
+        all_q = db.query(ProductBatch)
+        if product_name:
+            all_q = all_q.filter(ProductBatch.product_name == str(product_name).strip().lower())
+        all_for_summary = all_q.all()
+
+        total_batches = len(all_for_summary)
+        active_count = sum(1 for b in all_for_summary if b.status == "active" and b.quantity > 0)
+        recalled_count = sum(1 for b in all_for_summary if b.status in ("recalled", "quarantined"))
+        depleted_count = sum(1 for b in all_for_summary if b.status == "depleted" or (b.quantity == 0 and b.status == "active"))
+        total_batch_stock = sum(b.quantity for b in all_for_summary if b.status == "active")
+
+        return {
+            "success": True,
+            "total_batches": total_batches,
+            "active_count": active_count,
+            "recalled_count": recalled_count,
+            "depleted_count": depleted_count,
+            "total_batch_stock": total_batch_stock,
+            "telemetry": {
+                "total_batches": total_batches,
+                "active_batches": active_count,
+                "depleted_batches": depleted_count,
+                "recalled_batches": recalled_count,
+                "total_active_stock": total_batch_stock
+            },
+            "batches": batch_dicts
+        }
+
+
+def get_product_batch_by_id(batch_id):
+    """Retrieve single batch by primary key ID."""
+    with get_db() as db:
+        batch = db.query(ProductBatch).filter(ProductBatch.id == int(batch_id)).first()
+        return batch.to_dict() if batch else None
+
+
+def _sync_product_active_batch(db, prod):
+    """Synchronize product's batch_number and expiry_date with the next available FEFO batch."""
+    db.flush()
+    remaining = (
+        db.query(ProductBatch)
+        .filter(
+            ProductBatch.product_name == prod.name,
+            ProductBatch.status == "active",
+            ProductBatch.quantity > 0
+        )
+        .all()
+    )
+    if remaining:
+        remaining.sort(key=lambda b: (
+            1 if not b.expiry_date else 0,
+            b.expiry_date or "",
+            b.id
+        ))
+        prod.batch_number = remaining[0].batch_number
+        if remaining[0].expiry_date:
+            prod.expiry_date = remaining[0].expiry_date
+
+
+def adjust_product_batch(batch_id, new_quantity, reason="Batch count adjustment", reference=None, actor=None, **kwargs):
+    """
+    Adjust on-hand inventory quantity for a specific batch.
+    Synchronizes the overall product stock and writes an InventoryMovement record.
+    """
+    try:
+        qty_int = int(new_quantity)
+    except (ValueError, TypeError):
+        return {"success": False, "message": "Invalid batch quantity."}
+    if qty_int < 0:
+        return {"success": False, "message": "Batch quantity cannot be negative."}
+
+    with get_db() as db:
+        batch = db.query(ProductBatch).filter(ProductBatch.id == int(batch_id)).with_for_update().first()
+        if not batch:
+            return {"success": False, "message": "Batch not found."}
+
+        prod = db.query(Product).filter(Product.name == batch.product_name).with_for_update().first()
+        if not prod:
+            return {"success": False, "message": f"Product '{batch.product_name}' not found."}
+
+        delta = qty_int - batch.quantity
+        batch.quantity = qty_int
+        if qty_int == 0:
+            batch.status = "depleted"
+        elif batch.status == "depleted" and qty_int > 0:
+            batch.status = "active"
+        batch.updated_at = datetime.now(timezone.utc)
+
+        prod.stock = max(0, prod.stock + delta)
+        prod.updated_at = datetime.now(timezone.utc)
+
+        # Update product active batch and expiry
+        _sync_product_active_batch(db, prod)
+
+        if delta != 0:
+            db.add(InventoryMovement(
+                product_name=prod.name,
+                quantity_delta=delta,
+                quantity_after=prod.stock,
+                movement_type="batch_adjustment",
+                reason=reason or "Batch stock manual adjustment",
+                reference=reference or f"Batch #{batch.batch_number}"
+            ))
+
+        return {
+            "success": True,
+            "message": f"Batch '{batch.batch_number}' quantity adjusted to {qty_int}. Product stock is now {prod.stock}.",
+            "new_quantity": qty_int,
+            "delta": delta,
+            "batch": batch.to_dict(),
+            "product": prod.to_dict()
+        }
+
+
+def recall_product_batch(batch_id, reason="Quality or contamination recall", actor=None, **kwargs):
+    """
+    Quarantine/recall an entire batch from sale due to contamination, spoilage, or regulatory recall.
+    Deducts remaining units from active product stock and logs an audit movement.
+    """
+    with get_db() as db:
+        batch = db.query(ProductBatch).filter(ProductBatch.id == int(batch_id)).with_for_update().first()
+        if not batch:
+            return {"success": False, "message": "Batch not found."}
+
+        if batch.status == "recalled":
+            return {"success": False, "message": f"Batch '{batch.batch_number}' is already recalled."}
+
+        prod = db.query(Product).filter(Product.name == batch.product_name).with_for_update().first()
+        recalled_units = int(batch.quantity)
+
+        if recalled_units > 0 and prod:
+            prod.stock = max(0, prod.stock - recalled_units)
+            prod.updated_at = datetime.now(timezone.utc)
+            db.add(InventoryMovement(
+                product_name=prod.name,
+                quantity_delta=-recalled_units,
+                quantity_after=prod.stock,
+                movement_type="recall",
+                reason=f"Batch Recall: {reason}",
+                reference=f"Batch #{batch.batch_number}"
+            ))
+
+        batch.quantity = 0
+        batch.status = "recalled"
+        batch.notes = f"{batch.notes or ''} [RECALLED: {reason}]".strip()
+        batch.updated_at = datetime.now(timezone.utc)
+
+        # Advance product pointer to next active non-recalled batch
+        if prod:
+            _sync_product_active_batch(db, prod)
+
+        return {
+            "success": True,
+            "message": f"Batch '{batch.batch_number}' successfully recalled. {recalled_units} units quarantined from store inventory.",
+            "recalled_units": recalled_units,
+            "quarantined_qty": recalled_units,
+            "batch": batch.to_dict(),
+            "product": prod.to_dict() if prod else None
+        }
+
+
+def write_off_product_batch(batch_id, qty=None, reason="Expired or damaged batch write-off", reference=None, actor=None, **kwargs):
+    """
+    Dispose a specific quantity (or all) of an expired or damaged batch.
+    """
+    with get_db() as db:
+        batch = db.query(ProductBatch).filter(ProductBatch.id == int(batch_id)).with_for_update().first()
+        if not batch:
+            return {"success": False, "message": "Batch not found."}
+
+        current_qty = int(batch.quantity)
+        if current_qty <= 0:
+            return {"success": False, "message": f"Batch '{batch.batch_number}' has 0 available units."}
+
+        if qty is not None:
+            try:
+                write_off_qty = int(qty)
+            except (ValueError, TypeError):
+                return {"success": False, "message": "Invalid write-off quantity."}
+            if write_off_qty <= 0 or write_off_qty > current_qty:
+                return {"success": False, "message": f"Write-off quantity must be between 1 and {current_qty}."}
+        else:
+            write_off_qty = current_qty
+
+        prod = db.query(Product).filter(Product.name == batch.product_name).with_for_update().first()
+
+        batch.quantity -= write_off_qty
+        if batch.quantity == 0:
+            batch.status = "depleted"
+        batch.updated_at = datetime.now(timezone.utc)
+
+        if prod:
+            prod.stock = max(0, prod.stock - write_off_qty)
+            prod.updated_at = datetime.now(timezone.utc)
+            _sync_product_active_batch(db, prod)
+
+            db.add(InventoryMovement(
+                product_name=prod.name,
+                quantity_delta=-write_off_qty,
+                quantity_after=prod.stock,
+                movement_type="write_off",
+                reason=reason or "Batch stock write-off",
+                reference=reference or f"Batch #{batch.batch_number}"
+            ))
+
+        return {
+            "success": True,
+            "message": f"Successfully wrote off {write_off_qty} units from Batch '{batch.batch_number}'. Remaining in batch: {batch.quantity}.",
+            "written_off_qty": write_off_qty,
+            "batch": batch.to_dict(),
+            "product": prod.to_dict() if prod else None
         }
 
 

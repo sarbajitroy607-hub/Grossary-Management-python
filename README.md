@@ -69,6 +69,16 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
   - Catalog table `Expiry / Batch` column with visual status badges and lot tags.
   - Dual-tab Alert Drawer with dedicated **Expiry Risk** monitoring and disposal controls.
 
+### 8. 📦 Product Batch & Lot Management (FEFO Allocation)
+- **Multi-Batch / Lot Architecture**: Real-world grocery inventory tracks multiple independent incoming shipments/batches (`ProductBatch` model) for each SKU with lot numbers, unit purchase costs, manufacturing dates, expiry dates, supplier linkages, and states (`active`, `depleted`, `recalled`, `quarantined`).
+- **Automated FEFO (First-Expired, First-Out) Depletion**: Atomic checkout consumes units in strict earliest-expiry order first, falling back to FIFO by batch ID for non-perishable lots. As batches deplete (`quantity = 0`), they automatically transition to `depleted`, advancing product shelf pointers to the next active batch.
+- **Batch Lifecycle Operations**:
+  - **Receive / Add Batch (`POST /api/admin/batches`)**: Add fresh lots with automatic product stock increment and audit movement trail.
+  - **Batch Quantity Adjustment (`POST /api/admin/batches/<id>/adjust`)**: Modify lot counts with required reason and inventory delta tracking.
+  - **Safety Recall / Quarantine (`POST /api/admin/batches/<id>/recall`)**: Immediately isolates contaminated or defective lots, deducting remaining units from active salable stock to prevent checkout while maintaining full traceability.
+  - **Disposal Write-Off (`POST /api/admin/batches/<id>/write_off`)**: Disposes spoiled or damaged lot units with immutable `write_off` audit logging.
+- **Admin Batch & Lot Matrix UI**: Dedicated management section with product and status filters, live batch telemetry chips (Active Batches, Total Units, Recalled Lots), and interactive Receive/Adjust/Recall modals.
+
 ---
 
 ## 📁 Project Structure
@@ -78,7 +88,7 @@ Grossary-Management-python-main/
 ├── app.py                  # Core Flask web application & API routing
 ├── database.py             # SQLAlchemy models, SQLite configuration & CRUD functions
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 20-test automated suite
+├── test_system.py          # Comprehensive 21-test automated suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── products.csv        # Legacy/migration product catalog
@@ -141,7 +151,7 @@ A full automated test suite is provided to verify all core features:
 python test_system.py
 ```
 
-### Test Coverage (20 Comprehensive Tests)
+### Test Coverage (21 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -162,6 +172,7 @@ python test_system.py
 18. `test_18_stock_movement_history_filters`: Verifies immutable inventory audit movement logging, filter queries, and historical transaction tracing.
 19. `test_19_low_stock_notification_and_quick_restock`: Verifies real-time low-stock and depletion alert detection, telemetry calculation, 1-click quick restock with audit logging, and checkout warning alerts.
 20. `test_20_product_expiry_tracking`: Tests batch/lot number and expiry tracking, date format validation, EXPIRED / EXPIRING_SOON categorization, POS sale blockage for expired goods, 1-click stock write-off with audit trail, and clearance markdown discounts.
+21. `test_21_product_batch_management_and_fefo`: Tests multi-batch inventory model, automated FEFO depletion during checkout, lot adjustment, quarantine/recall isolation, write-off disposal, and RBAC endpoint protection.
 
 ---
 

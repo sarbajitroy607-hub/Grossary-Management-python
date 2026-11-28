@@ -23,7 +23,9 @@ from database import (
     get_dashboard_metrics, get_suppliers, save_supplier, deactivate_supplier,
     get_purchase_orders, create_purchase_order, receive_purchase_order,
     get_low_stock_alerts, quick_restock_product,
-    get_expiry_alerts, write_off_expired_stock, markdown_product_price
+    get_expiry_alerts, write_off_expired_stock, markdown_product_price,
+    create_product_batch, get_product_batches, get_product_batch_by_id,
+    adjust_product_batch, recall_product_batch, write_off_product_batch
 )
 
 app = Flask(
@@ -493,6 +495,82 @@ def api_admin_markdown_product():
     item_name = data.get("name") or data.get("item")
     discount = data.get("discount_percent", 20)
     result = markdown_product_price(item_name, discount_percent=discount)
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+# ── Product Batch & Lot Management API ──────────────────────────────
+@app.route("/api/admin/batches", methods=["GET", "POST"])
+@cashier_required
+def api_admin_batches():
+    """List batches or create a new product batch."""
+    if request.method == "GET":
+        product = request.args.get("product")
+        status = request.args.get("status")
+        limit = request.args.get("limit", 100)
+        return jsonify(get_product_batches(product_name=product, status=status, limit=limit))
+
+    # POST requires Admin access
+    if not session.get("admin"):
+        return jsonify({"success": False, "message": "Admin privileges required."}), 403
+
+    data = request.json or {}
+    product_name = data.get("product_name") or data.get("product") or data.get("item")
+    batch_number = data.get("batch_number") or data.get("batch")
+    quantity = data.get("quantity") if "quantity" in data else data.get("qty")
+    expiry_date = data.get("expiry_date")
+    purchase_cost = data.get("purchase_cost", 0.0)
+    manufacturing_date = data.get("manufacturing_date")
+    supplier_name = data.get("supplier_name")
+    notes = data.get("notes")
+
+    result = create_product_batch(
+        product_name=product_name,
+        batch_number=batch_number,
+        quantity=quantity,
+        expiry_date=expiry_date,
+        purchase_cost=purchase_cost,
+        manufacturing_date=manufacturing_date,
+        supplier_name=supplier_name,
+        notes=notes
+    )
+    status_code = 201 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+@app.route("/api/admin/batches/<int:batch_id>/adjust", methods=["POST"])
+@admin_required
+def api_admin_batch_adjust(batch_id):
+    """Adjust quantity of an inventory batch."""
+    data = request.json or {}
+    new_quantity = data.get("quantity") if "quantity" in data else data.get("qty")
+    reason = data.get("reason", "Batch inventory adjustment")
+    reference = data.get("reference")
+    result = adjust_product_batch(batch_id, new_quantity=new_quantity, reason=reason, reference=reference)
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+@app.route("/api/admin/batches/<int:batch_id>/recall", methods=["POST"])
+@admin_required
+def api_admin_batch_recall(batch_id):
+    """Quarantine and recall an entire batch from sale."""
+    data = request.json or {}
+    reason = data.get("reason", "Quality recall")
+    result = recall_product_batch(batch_id, reason=reason)
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+@app.route("/api/admin/batches/<int:batch_id>/write_off", methods=["POST"])
+@admin_required
+def api_admin_batch_write_off(batch_id):
+    """Write off / dispose stock from a specific batch."""
+    data = request.json or {}
+    qty = data.get("quantity") if "quantity" in data else data.get("qty")
+    reason = data.get("reason", "Expired or damaged batch write-off")
+    reference = data.get("reference")
+    result = write_off_product_batch(batch_id, qty=qty, reason=reason, reference=reference)
     status_code = 200 if result.get("success") else 400
     return jsonify(result), status_code
 

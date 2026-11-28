@@ -189,6 +189,9 @@
         <a href="#supplier-management" class="nav-link" onclick="document.getElementById('supplier-management').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">local_shipping</span> Suppliers &amp; Purchasing
         </a>
+        <a href="#batch-management" class="nav-link" onclick="document.getElementById('batch-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">layers</span> Batches &amp; Lot Matrix
+        </a>
       </nav>
     </div>
     <div>
@@ -228,6 +231,9 @@
           <div style="display:flex;gap:var(--space-sm);">
             <button class="btn btn-secondary btn-sm" onclick="showAuditLog()">
               <span class="material-icons">history</span> Stock Audit Log
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('batch-management').scrollIntoView({behavior:'smooth'})">
+              <span class="material-icons">layers</span> Batches &amp; Lots
             </button>
             <button class="btn btn-secondary btn-sm" onclick="exportInventoryCsv()">
               <span class="material-icons">upload_file</span> Bulk CSV Import
@@ -514,6 +520,66 @@
         <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Lines / Progress</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody id="purchase-order-body"><tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">Loading purchase orders…</td></tr></tbody></table></div>
       </section>
 
+      <!-- ═══ BATCH & LOT MATRIX (FEFO) ═══ -->
+      <section class="table-card mb-lg" id="batch-management" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title">Product Batches &amp; Lot Matrix (FEFO)</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Traceable lots with automated First-Expired, First-Out depletion, recall isolation, and unit purchase costs
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary btn-sm" onclick="loadBatches()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openAddBatchModal()">
+              <span class="material-icons">add_circle</span> Receive / Add Batch
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:0 var(--space-lg) var(--space-md);flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <select class="form-input form-select" id="batch-filter-product" onchange="loadBatches()" style="width:auto;min-width:190px;">
+              <option value="">All Products</option>
+            </select>
+            <select class="form-input form-select" id="batch-filter-status" onchange="loadBatches()" style="width:auto;">
+              <option value="">All Statuses</option>
+              <option value="active" selected>Active Only</option>
+              <option value="depleted">Depleted</option>
+              <option value="recalled">Recalled / Quarantined</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:16px;font-size:12px;color:var(--outline);">
+            <span>Active Batches: <strong id="kpi-batch-active" style="color:var(--primary);">0</strong></span>
+            <span>Total Units: <strong id="kpi-batch-units" style="color:var(--on-surface);">0</strong></span>
+            <span>Recalled: <strong id="kpi-batch-recalled" style="color:var(--error);">0</strong></span>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Batch / Lot #</th>
+                <th>Product</th>
+                <th>Available / Initial</th>
+                <th>Cost / Unit</th>
+                <th>Mfg Date</th>
+                <th>Expiry Date</th>
+                <th>Supplier</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="batch-body">
+              <tr><td colspan="9" style="text-align:center;padding:32px;color:var(--outline);">Loading batch matrix…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -686,6 +752,101 @@
 
   <div class="modal-overlay" id="purchase-order-modal"><div class="modal"><button class="modal-close" onclick="closePurchaseOrderModal()"><span class="material-icons" style="font-size:18px;">close</span></button><div class="modal-title">Create Purchase Order</div><p style="font-size:12px;color:var(--outline);margin:4px 0 16px;">Create an order; inventory remains unchanged until receiving.</p><div style="display:flex;flex-direction:column;gap:13px;"><div class="form-group"><label class="form-label">Supplier</label><select class="form-input form-select" id="po-supplier"></select></div><div class="form-group"><label class="form-label">Product</label><select class="form-input form-select" id="po-product"></select></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Ordered Quantity</label><input class="form-input" id="po-qty" type="number" min="1" value="1"/></div><div class="form-group"><label class="form-label">Unit Cost (₹)</label><input class="form-input" id="po-cost" type="number" min="0" step="0.01" value="0"/></div></div><div class="form-group"><label class="form-label">Notes</label><input class="form-input" id="po-notes" maxlength="255" placeholder="Optional supplier reference"/></div><div id="po-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div><button class="btn btn-primary btn-full" onclick="createPurchaseOrder()"><span class="material-icons">post_add</span> Create Purchase Order</button></div></div></div>
 
+  <!-- ═══ ADD PRODUCT BATCH MODAL ═══ -->
+  <div class="modal-overlay" id="add-batch-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeAddBatchModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#e0f2fe;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#0284c7;font-size:22px;">layers</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Receive / Add Product Batch</div>
+          <div style="font-size:12px;color:var(--outline);">Add a distinct lot with manufacturing and expiration tracking</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label">Product <span style="color:var(--error);">*</span></label>
+          <select class="form-input form-select" id="new-batch-product"></select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Batch / Lot Number <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="new-batch-number" placeholder="e.g., LOT-2026-X01"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Quantity (Units) <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="new-batch-qty" type="number" min="1" value="10"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Unit Cost (₹)</label>
+            <input class="form-input" id="new-batch-cost" type="number" min="0" step="0.01" value="0.00"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Supplier Name</label>
+            <input class="form-input" id="new-batch-supplier" placeholder="e.g. Apex Agri"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Manufacturing Date</label>
+            <input class="form-input" id="new-batch-mfg" type="date"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Expiry Date</label>
+            <input class="form-input" id="new-batch-expiry" type="date"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Notes</label>
+          <input class="form-input" id="new-batch-notes" maxlength="255" placeholder="Delivery container, cold-chain tag, or bay"/>
+        </div>
+        <div id="new-batch-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full btn-lg" id="new-batch-btn" onclick="saveNewBatch()">
+          <span class="material-icons">save</span> Create Batch &amp; Increment Stock
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ ADJUST BATCH MODAL ═══ -->
+  <div class="modal-overlay" id="adjust-batch-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeAdjustBatchModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#b45309;font-size:22px;">tune</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Adjust Batch Quantity</div>
+          <div style="font-size:12px;color:var(--outline);" id="adjust-batch-subtitle">Modify lot count and log audit change</div>
+        </div>
+      </div>
+      <input type="hidden" id="adjust-batch-id"/>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label">Batch Information</label>
+          <div id="adjust-batch-info" style="font-size:13px;font-weight:600;padding:10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">New Batch Quantity <span style="color:var(--error);">*</span></label>
+          <input class="form-input" id="adjust-batch-qty" type="number" min="0"/>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reason for Adjustment <span style="color:var(--error);">*</span></label>
+          <input class="form-input" id="adjust-batch-reason" placeholder="e.g., Physical count discrepancy, damaged container"/>
+        </div>
+        <div id="adjust-batch-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full btn-lg" id="adjust-batch-btn" onclick="saveAdjustBatch()">
+          <span class="material-icons">save</span> Apply Adjustment
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- ═══ LOW STOCK & EXPIRY NOTIFICATION DRAWER / MODAL ═══ -->
   <div class="modal-overlay" id="alert-drawer-modal">
     <div class="modal" style="max-width:620px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden;">
@@ -751,6 +912,16 @@
         const selected = historyProduct.value;
         historyProduct.innerHTML = '<option value="">All products</option>' + allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
         historyProduct.value = selected;
+      }
+      const batchFilterProd = document.getElementById('batch-filter-product');
+      if (batchFilterProd) {
+        const sel = batchFilterProd.value;
+        batchFilterProd.innerHTML = '<option value="">All Products</option>' + allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+        batchFilterProd.value = sel;
+      }
+      const newBatchProd = document.getElementById('new-batch-product');
+      if (newBatchProd) {
+        newBatchProd.innerHTML = allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
       }
       updateKPIs();
       filterTable();
@@ -1600,12 +1771,284 @@
 
     function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
+    /* ── Batch & Lot Management (FEFO) ── */
+    let currentBatches = [];
+
+    async function loadBatches() {
+      const productFilter = document.getElementById('batch-filter-product')?.value || '';
+      const statusFilter = document.getElementById('batch-filter-status')?.value || '';
+      const params = new URLSearchParams();
+      if (productFilter) params.append('product', productFilter);
+      if (statusFilter) params.append('status', statusFilter);
+
+      const tbody = document.getElementById('batch-body');
+      try {
+        const res = await fetch(`/api/admin/batches?${params.toString()}`);
+        if (!res.ok) throw new Error('Failed loading batches');
+        const data = await res.json();
+        currentBatches = data.batches || [];
+
+        if (data.telemetry) {
+          const actEl = document.getElementById('kpi-batch-active');
+          const unitsEl = document.getElementById('kpi-batch-units');
+          const recEl = document.getElementById('kpi-batch-recalled');
+          if (actEl) actEl.textContent = data.telemetry.active_batches;
+          if (unitsEl) unitsEl.textContent = data.telemetry.total_active_stock;
+          if (recEl) recEl.textContent = data.telemetry.recalled_batches;
+        }
+
+        if (!currentBatches.length) {
+          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--outline);">No product batches match the selected criteria.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = currentBatches.map(b => {
+          let statusBadge = '<span class="badge" style="background:#e2e8f0;color:#475569;">Depleted</span>';
+          if (b.status === 'active') {
+            statusBadge = '<span class="badge" style="background:#dcfce7;color:#166534;"><span class="badge-dot badge-dot-good" style="margin-right:4px;"></span>Active</span>';
+          } else if (b.status === 'recalled') {
+            statusBadge = '<span class="badge" style="background:#fee2e2;color:#991b1b;"><span class="badge-dot badge-dot-error" style="margin-right:4px;"></span>Recalled</span>';
+          } else if (b.status === 'quarantined') {
+            statusBadge = '<span class="badge" style="background:#fef3c7;color:#92400e;">Quarantined</span>';
+          }
+
+          let expHtml = '—';
+          if (b.expiry_date) {
+            let expColor = '#166534';
+            let expBg = '#dcfce7';
+            if (b.expiry_status === 'EXPIRED') {
+              expColor = '#991b1b';
+              expBg = '#fee2e2';
+            } else if (b.expiry_status === 'EXPIRING_SOON') {
+              expColor = '#92400e';
+              expBg = '#fef3c7';
+            }
+            expHtml = `<div style="font-size:12px;font-weight:600;">${b.expiry_date}</div><div style="font-size:10px;padding:1px 6px;border-radius:4px;display:inline-block;background:${expBg};color:${expColor};font-weight:700;">${b.expiry_status === 'EXPIRED' ? 'EXPIRED' : (b.days_to_expiry !== null ? b.days_to_expiry + 'd left' : 'VALID')}</div>`;
+          }
+
+          let actions = '<span style="color:var(--outline);font-size:11px;">Closed</span>';
+          if (b.status === 'active') {
+            const safeBatch = (b.batch_number || '').replace(/'/g, "\\'");
+            const safeProd = (b.product_name || '').replace(/'/g, "\\'");
+            actions = `
+              <div style="display:flex;gap:4px;">
+                <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px;" title="Adjust batch quantity" onclick="openAdjustBatchModal(${b.id}, '${safeBatch}', '${safeProd}', ${b.quantity})">
+                  <span class="material-icons" style="font-size:13px;">tune</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px;color:#dc2626;" title="Recall / Quarantine batch" onclick="recallBatchAction(${b.id}, '${safeBatch}')">
+                  <span class="material-icons" style="font-size:13px;">shield</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px;color:#b45309;" title="Write off batch stock" onclick="writeOffBatchAction(${b.id}, '${safeBatch}')">
+                  <span class="material-icons" style="font-size:13px;">delete_sweep</span>
+                </button>
+              </div>
+            `;
+          }
+
+          return `
+            <tr>
+              <td>
+                <div style="font-family:monospace;font-weight:700;color:var(--on-surface);">${b.batch_number}</div>
+                ${b.notes ? `<div style="font-size:11px;color:var(--outline);">${b.notes}</div>` : ''}
+              </td>
+              <td><strong>${capitalize(b.product_name)}</strong></td>
+              <td>
+                <div style="font-weight:700;font-size:13px;">${b.quantity} <span style="font-size:11px;color:var(--outline);font-weight:400;">/ ${b.initial_quantity}</span></div>
+              </td>
+              <td>${b.unit_cost !== null && b.unit_cost !== undefined ? '₹' + Number(b.unit_cost).toFixed(2) : '—'}</td>
+              <td style="font-size:12px;color:var(--outline);">${b.manufacturing_date || '—'}</td>
+              <td>${expHtml}</td>
+              <td style="font-size:12px;">${b.supplier_name || '—'}</td>
+              <td>${statusBadge}</td>
+              <td>${actions}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--error);">${err.message || 'Error loading batch matrix'}</td></tr>`;
+      }
+    }
+
+    function openAddBatchModal() {
+      const prodSelect = document.getElementById('new-batch-product');
+      if (prodSelect && prodSelect.options.length === 0 && allItems.length) {
+        prodSelect.innerHTML = allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+      }
+      document.getElementById('new-batch-number').value = `LOT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random()*9000)}`;
+      document.getElementById('new-batch-qty').value = '10';
+      document.getElementById('new-batch-cost').value = '0.00';
+      document.getElementById('new-batch-supplier').value = '';
+      document.getElementById('new-batch-mfg').value = '';
+      document.getElementById('new-batch-expiry').value = '';
+      document.getElementById('new-batch-notes').value = '';
+      document.getElementById('new-batch-error').classList.add('hidden');
+      document.getElementById('add-batch-modal').classList.add('active');
+    }
+
+    function closeAddBatchModal() {
+      document.getElementById('add-batch-modal').classList.remove('active');
+    }
+
+    async function saveNewBatch() {
+      const errEl = document.getElementById('new-batch-error');
+      errEl.classList.add('hidden');
+
+      const product_name = document.getElementById('new-batch-product').value;
+      const batch_number = document.getElementById('new-batch-number').value.trim();
+      const quantity = parseInt(document.getElementById('new-batch-qty').value, 10);
+      const unit_cost = parseFloat(document.getElementById('new-batch-cost').value) || 0.0;
+      const supplier_name = document.getElementById('new-batch-supplier').value.trim();
+      const manufacturing_date = document.getElementById('new-batch-mfg').value || null;
+      const expiry_date = document.getElementById('new-batch-expiry').value || null;
+      const notes = document.getElementById('new-batch-notes').value.trim();
+
+      if (!product_name) {
+        errEl.textContent = 'Please select a product.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!batch_number) {
+        errEl.textContent = 'Please enter a valid batch/lot number.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (isNaN(quantity) || quantity <= 0) {
+        errEl.textContent = 'Quantity must be a positive integer.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('new-batch-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/batches', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            product_name,
+            batch_number,
+            quantity,
+            unit_cost,
+            supplier_name,
+            manufacturing_date,
+            expiry_date,
+            notes
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || 'Failed to create batch');
+        }
+        showToast(data.message || 'Batch created successfully', 'success');
+        closeAddBatchModal();
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function openAdjustBatchModal(id, batchNo, prodName, qty) {
+      document.getElementById('adjust-batch-id').value = id;
+      document.getElementById('adjust-batch-subtitle').textContent = `Editing ${batchNo} (${capitalize(prodName)})`;
+      document.getElementById('adjust-batch-info').innerHTML = `Product: <strong>${capitalize(prodName)}</strong> · Batch: <code>${batchNo}</code> · Current Quantity: <strong>${qty}</strong> units`;
+      document.getElementById('adjust-batch-qty').value = qty;
+      document.getElementById('adjust-batch-reason').value = '';
+      document.getElementById('adjust-batch-error').classList.add('hidden');
+      document.getElementById('adjust-batch-modal').classList.add('active');
+    }
+
+    function closeAdjustBatchModal() {
+      document.getElementById('adjust-batch-modal').classList.remove('active');
+    }
+
+    async function saveAdjustBatch() {
+      const errEl = document.getElementById('adjust-batch-error');
+      errEl.classList.add('hidden');
+
+      const batchId = document.getElementById('adjust-batch-id').value;
+      const new_quantity = parseInt(document.getElementById('adjust-batch-qty').value, 10);
+      const reason = document.getElementById('adjust-batch-reason').value.trim();
+
+      if (isNaN(new_quantity) || new_quantity < 0) {
+        errEl.textContent = 'New quantity must be 0 or greater.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!reason) {
+        errEl.textContent = 'Please provide an adjustment reason for the audit trail.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('adjust-batch-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/batches/${batchId}/adjust`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_quantity, reason })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || 'Adjustment failed');
+        }
+        showToast(data.message || 'Batch adjusted successfully', 'success');
+        closeAdjustBatchModal();
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function recallBatchAction(batchId, batchNo) {
+      const reason = prompt(`Enter recall / quarantine reason for batch ${batchNo} (all remaining units will be quarantined from sales):`, 'Quality recall notice');
+      if (reason === null) return;
+      try {
+        const res = await fetch(`/api/admin/batches/${batchId}/recall`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: reason.trim() || 'Safety recall' })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Recall failed');
+        showToast(data.message || 'Batch recalled and quarantined.', 'warning');
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function writeOffBatchAction(batchId, batchNo) {
+      const reason = prompt(`Confirm write-off disposal reason for batch ${batchNo}:`, 'Expired / damaged disposal');
+      if (reason === null) return;
+      try {
+        const res = await fetch(`/api/admin/batches/${batchId}/write_off`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: reason.trim() || 'Disposal write-off' })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Write-off failed');
+        showToast(data.message || 'Batch stock written off.', 'success');
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
     /* ── Init ── */
     loadItems();
     loadDashboard();
     loadSuppliers();
     loadPurchaseOrders();
     loadStockHistory();
+    loadBatches();
   </script>
 
   <style>
