@@ -5,6 +5,7 @@ test_system.py — Comprehensive automated test suite for SQLite & SQLAlchemy in
 import os
 import sys
 import unittest
+import uuid
 from datetime import datetime
 
 # Add project directory to sys.path
@@ -756,6 +757,147 @@ class TestDatabaseAndAPI(unittest.TestCase):
         checkout_data = checkout_res.get_json()
         self.assertIn("low_stock_alerts", checkout_data)
         self.assertTrue(any(a["name"] == trigger_item for a in checkout_data["low_stock_alerts"]))
+
+    def test_20_product_expiry_tracking(self):
+        """
+        Verify product expiry tracking lifecycle:
+        1. Creation with expiry_date and batch_number (format validation).
+        2. Accurate categorization: EXPIRED, EXPIRING_SOON, and FRESH.
+        3. get_expiry_alerts telemetry and at-risk value calculation.
+        4. Cart safety guard: blocks expired products from entering checkout.
+        5. Admin 1-click write-off / disposal with InventoryMovement audit log.
+        6. Clearance promotional markdown endpoint.
+        7. POS checkout warnings for expiring items.
+        """
+        from datetime import date, timedelta
+        unique_id = uuid.uuid4().hex[:6]
+        today = date.today()
+
+        # 1. Format validation
+        bad_date_res = database.create_product(
+            name=f"bad_exp_{unique_id}", price=20.0, stock=5, category="Dairy",
+            expiry_date="not-a-date"
+        )
+        self.assertFalse(bad_date_res["success"])
+        self.assertIn("YYYY-MM-DD", bad_date_res["message"])
+
+        # 2. Seed test items: expired, expiring soon, and fresh
+        expired_name = f"milk_expired_{unique_id}"
+        expiring_name = f"yogurt_soon_{unique_id}"
+        fresh_name = f"pasta_fresh_{unique_id}"
+
+        past_date = (today - timedelta(days=5)).strftime("%Y-%m-%d")
+        soon_date = (today + timedelta(days=2)).strftime("%Y-%m-%d")
+        future_date = (today + timedelta(days=60)).strftime("%Y-%m-%d")
+
+        res1 = database.create_product(
+            name=expired_name, price=50.0, stock=10, category="Dairy",
+            expiry_date=past_date, batch_number="LOT-PAST-01"
+        )
+        self.assertTrue(res1["success"])
+        p_expired = database.get_product(expired_name)
+        self.assertEqual(p_expired["expiry_status"], "EXPIRED")
+        self.assertEqual(p_expired["expiry_urgency"], "EXPIRED")
+        self.assertEqual(p_expired["batch_number"], "LOT-PAST-01")
+        self.assertEqual(p_expired["days_to_expiry"], -5)
+
+        res2 = database.create_product(
+            name=expiring_name, price=30.0, stock=8, category="Dairy",
+            expiry_date=soon_date, batch_number="LOT-SOON-02"
+        )
+        self.assertTrue(res2["success"])
+        p_expiring = database.get_product(expiring_name)
+        self.assertEqual(p_expiring["expiry_status"], "EXPIRING_SOON")
+        self.assertEqual(p_expiring["expiry_urgency"], "CRITICAL")
+        self.assertEqual(p_expiring["days_to_expiry"], 2)
+
+        res3 = database.create_product(
+            name=fresh_name, price=80.0, stock=15, category="Staples",
+            expiry_date=future_date, batch_number="LOT-FRESH-03"
+        )
+        self.assertTrue(res3["success"])
+        p_fresh = database.get_product(fresh_name)
+        self.assertEqual(p_fresh["expiry_status"], "GOOD")
+        self.assertEqual(p_fresh["days_to_expiry"], 60)
+
+        # 3. Verify get_expiry_alerts telemetry
+        alerts = database.get_expiry_alerts(days_threshold=7)
+        self.assertTrue(alerts["success"])
+        self.assertGreaterEqual(alerts["total_alerts"], 2)
+        self.assertGreaterEqual(alerts["expired_count"], 1)
+        self.assertGreaterEqual(alerts["expiring_soon_count"], 1)
+
+        exp_alert = next((a for a in alerts["expired"] if a["name"] == expired_name), None)
+        self.assertIsNotNone(exp_alert)
+        self.assertEqual(exp_alert["days_remaining"], -5)
+        self.assertEqual(exp_alert["inventory_value"], 500.0) # 10 * 50
+
+        soon_alert = next((a for a in alerts["expiring_soon"] if a["name"] == expiring_name), None)
+        self.assertIsNotNone(soon_alert)
+        self.assertEqual(soon_alert["days_remaining"], 2)
+        self.assertEqual(soon_alert["inventory_value"], 240.0) # 8 * 30
+
+        # Fresh product should NOT be in active expiry alerts
+        self.assertFalse(any(a["name"] == fresh_name for a in alerts["alerts"]))
+
+        # 4. Cart safety guard: cannot add expired product to cart
+        guest_client = app.test_client()
+        add_expired_res = guest_client.post("/api/cart/add", json={"item": expired_name, "qty": 1})
+        self.assertEqual(add_expired_res.status_code, 400)
+        self.assertIn("expired", add_expired_res.get_json()["message"].lower())
+
+        # 5. REST API RBAC & endpoints
+        self.assertEqual(self.client.get("/api/admin/expiry_alerts").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/product/write_off_expired", json={"name": expired_name}).status_code, 403)
+
+        # Cashier can view expiry alerts but cannot write off stock
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        res_cashier_get = self.client.get("/api/admin/expiry_alerts")
+        self.assertEqual(res_cashier_get.status_code, 200)
+        res_cashier_writeoff = self.client.post("/api/admin/product/write_off_expired", json={"name": expired_name})
+        self.assertEqual(res_cashier_writeoff.status_code, 403)
+        self.client.post("/api/admin/logout")
+
+        # Admin login
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+
+        # Write off expired stock
+        write_off_res = self.client.post("/api/admin/product/write_off_expired", json={
+            "name": expired_name,
+            "reason": "Test Expiry Disposal",
+            "reference": "QA-EXP-01"
+        })
+        self.assertEqual(write_off_res.status_code, 200)
+        write_off_data = write_off_res.get_json()
+        self.assertTrue(write_off_data["success"])
+        self.assertEqual(write_off_data["remaining_stock"], 0)
+
+        # Verify stock is now 0 and movement logged
+        p_disposed = database.get_product(expired_name)
+        self.assertEqual(p_disposed["stock"], 0)
+
+        movements = database.get_inventory_movements(limit=10, product_name=expired_name)
+        self.assertTrue(any(m["movement_type"] == "write_off" and m["quantity_delta"] == -10 for m in movements))
+
+        # 6. Clearance Markdown endpoint
+        markdown_res = self.client.post("/api/admin/product/markdown", json={
+            "name": expiring_name,
+            "discount_percent": 20
+        })
+        self.assertEqual(markdown_res.status_code, 200)
+        md_data = markdown_res.get_json()
+        self.assertTrue(md_data["success"])
+        self.assertEqual(md_data["old_price"], 30.0)
+        self.assertEqual(md_data["new_price"], 24.0) # 30 - 20% = 24
+
+        # 7. Expiring soon item checkout triggers expiry warning
+        pos_client = app.test_client()
+        pos_client.post("/api/cart/add", json={"item": expiring_name, "qty": 1})
+        pos_checkout = pos_client.post("/api/checkout", json={"payment_method": "Cash", "tender_amount": 50.0})
+        self.assertEqual(pos_checkout.status_code, 200)
+        checkout_json = pos_checkout.get_json()
+        self.assertIn("expiry_alerts", checkout_json)
+        self.assertTrue(any(a["name"] == expiring_name for a in checkout_json["expiry_alerts"]))
 
 
 if __name__ == "__main__":

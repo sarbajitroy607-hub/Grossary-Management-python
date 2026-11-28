@@ -22,7 +22,8 @@ from database import (
     release_stock_and_clear_cart, atomic_checkout, get_inventory_movements,
     get_dashboard_metrics, get_suppliers, save_supplier, deactivate_supplier,
     get_purchase_orders, create_purchase_order, receive_purchase_order,
-    get_low_stock_alerts, quick_restock_product
+    get_low_stock_alerts, quick_restock_product,
+    get_expiry_alerts, write_off_expired_stock, markdown_product_price
 )
 
 app = Flask(
@@ -323,7 +324,7 @@ def api_admin_add_item():
         return jsonify(updated), (200 if updated.get("success") else 400)
     result = create_product(item, price, qty, category, data.get("sku"), data.get("barcode"),
                             data.get("purchase_cost", 0), data.get("min_stock", 3),
-                            data.get("expiry_date"), data.get("image_url"))
+                            data.get("expiry_date"), data.get("image_url"), data.get("batch_number"))
     return jsonify(result), (200 if result.get("success") else 400)
 
 
@@ -338,7 +339,7 @@ def api_admin_product_create():
     category = data.get("category", "General")
     result = create_product(name, price, stock, category, data.get("sku"), data.get("barcode"),
                             data.get("purchase_cost", 0), data.get("min_stock", 3),
-                            data.get("expiry_date"), data.get("image_url"))
+                            data.get("expiry_date"), data.get("image_url"), data.get("batch_number"))
     status_code = 201 if result.get("success") else 400
     return jsonify(result), status_code
 
@@ -365,7 +366,8 @@ def api_admin_product_update(item_name=None):
         stock=stock,
         category=category,
         sku=data.get("sku"), barcode=data.get("barcode"), purchase_cost=data.get("purchase_cost"),
-        min_stock=data.get("min_stock"), expiry_date=data.get("expiry_date"), image_url=data.get("image_url")
+        min_stock=data.get("min_stock"), expiry_date=data.get("expiry_date"),
+        batch_number=data.get("batch_number"), image_url=data.get("image_url")
     )
     status_code = 200 if result.get("success") else (404 if "not found" in result.get("message", "").lower() else 400)
     return jsonify(result), status_code
@@ -452,6 +454,45 @@ def api_admin_quick_restock():
     qty = data.get("qty", 10)
     ref = data.get("reference", "Quick Alert Restock")
     result = quick_restock_product(item_name, qty, reference=ref)
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+# ── Expiry Tracking & Alert API ──────────────────────────────────────
+@app.route("/api/admin/expiry_alerts")
+@app.route("/api/inventory/expiry_alerts")
+@cashier_required
+def api_expiry_alerts():
+    """Retrieve items that are expired or expiring soon with urgency classification and at-risk value."""
+    try:
+        threshold = int(request.args.get("days", 7))
+    except (ValueError, TypeError):
+        threshold = 7
+    return jsonify(get_expiry_alerts(days_threshold=threshold))
+
+
+@app.route("/api/admin/product/write_off_expired", methods=["POST"])
+@admin_required
+def api_admin_write_off_expired():
+    """Safely write off and dispose expired inventory with movement audit logging."""
+    data = request.json or {}
+    item_name = data.get("name") or data.get("item")
+    qty = data.get("qty")
+    reason = data.get("reason", "Expired Stock Write-Off")
+    reference = data.get("reference", "Expiry Audit")
+    result = write_off_expired_stock(item_name, qty=qty, reason=reason, reference=reference)
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
+
+
+@app.route("/api/admin/product/markdown", methods=["POST"])
+@admin_required
+def api_admin_markdown_product():
+    """Apply promotional clearance markdown discount to expiring stock."""
+    data = request.json or {}
+    item_name = data.get("name") or data.get("item")
+    discount = data.get("discount_percent", 20)
+    result = markdown_product_price(item_name, discount_percent=discount)
     status_code = 200 if result.get("success") else 400
     return jsonify(result), status_code
 

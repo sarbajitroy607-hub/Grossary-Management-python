@@ -1549,10 +1549,17 @@
         return;
       }
 
-      grid.innerHTML = filtered.map(p => `
-        <div class="plu-key" onclick="addToCart('${p.name}', 1)">
+      grid.innerHTML = filtered.map(p => {
+        const isExp = p.expiry_status === 'EXPIRED';
+        const isSoon = p.expiry_status === 'EXPIRING_SOON';
+        const expBadge = isExp
+          ? `<span style="font-size:9px;background:#ef4444;color:white;padding:1px 4px;border-radius:4px;font-weight:700;margin-left:4px;">EXPIRED</span>`
+          : (isSoon ? `<span style="font-size:9px;background:#f59e0b;color:white;padding:1px 4px;border-radius:4px;font-weight:700;margin-left:4px;">Exp: ${p.expiry_date}</span>` : '');
+
+        return `
+        <div class="plu-key" onclick="addToCart('${p.name}', 1)" style="${isExp ? 'border:1px solid #fca5a5;background:#fef2f2;' : ''}">
           <div class="plu-key-top">
-            <span class="plu-name">${p.name}</span>
+            <span class="plu-name">${p.name}${expBadge}</span>
             <span class="plu-sku">${p.sku || 'GP'}</span>
           </div>
           <div class="plu-key-bottom">
@@ -1560,7 +1567,8 @@
             <span class="plu-stock">${p.stock} left</span>
           </div>
         </div>
-      `).join('');
+      `;
+      }).join('');
     }
 
     function filterTouchpad(cat) {
@@ -1689,10 +1697,20 @@
       }
 
       if (found) {
+        if (found.expiry_status === 'EXPIRED') {
+          playBeep(false);
+          triggerScannerHUD(false, code, found);
+          showToast(`BLOCKED: '${capitalize(found.name)}' expired on ${found.expiry_date}. Cannot sell expired product!`, 'error');
+          return false;
+        }
         addToCart(found.name, qty);
         playBeep(true); // 1760Hz success chime
         triggerScannerHUD(true, code, found); // Visual HUD green pulse
-        showToast(`Scanned: ${capitalize(found.name)} (${found.barcode || found.sku})`, 'success');
+        let msg = `Scanned: ${capitalize(found.name)} (${found.barcode || found.sku})`;
+        if (found.expiry_status === 'EXPIRING_SOON') {
+          msg += ` · Warning: Expires in ${found.days_to_expiry}d`;
+        }
+        showToast(msg, 'success');
         return true;
       } else {
         playBeep(false); // 260Hz error buzzer
@@ -2010,6 +2028,13 @@
           if (data.low_stock_alerts && data.low_stock_alerts.length > 0) {
             data.low_stock_alerts.forEach(alert => {
               showToast(alert.message, 'warning');
+            });
+          }
+
+          // Expiry warnings on cashier terminal
+          if (data.expiry_alerts && data.expiry_alerts.length > 0) {
+            data.expiry_alerts.forEach(alert => {
+              showToast(`Notice: ${alert.message}`, 'warning');
             });
           }
         } else {

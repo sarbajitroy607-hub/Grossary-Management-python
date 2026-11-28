@@ -22,7 +22,7 @@
     }
     /* KPI cards */
     .kpi-grid {
-      display: grid; grid-template-columns: repeat(4,1fr);
+      display: grid; grid-template-columns: repeat(5,1fr);
       gap: var(--space-md); margin-bottom: var(--space-lg);
     }
     .kpi-card {
@@ -293,6 +293,16 @@
           <div class="kpi-value value-error" id="kpi-out">—</div>
           <div class="kpi-sub">Click to filter table ➔</div>
         </div>
+        <div class="kpi-card" onclick="filterTableQuick('expiring')" style="cursor:pointer;transition:transform .15s ease;" title="Click to filter expiring and expired items">
+          <div class="kpi-top">
+            <div class="kpi-label">Expiry &amp; Waste Risk</div>
+            <div class="kpi-icon" style="background:#fee2e2;color:#dc2626;">
+              <span class="material-icons">event_busy</span>
+            </div>
+          </div>
+          <div class="kpi-value value-error" id="kpi-expiry">—</div>
+          <div class="kpi-sub" id="kpi-expiry-sub">Click to review ➔</div>
+        </div>
         <div class="kpi-card">
           <div class="kpi-top">
             <div class="kpi-label">Total Inventory Value</div>
@@ -330,6 +340,15 @@
             <option value="out">Out of Stock</option>
           </select>
         </div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--outline);">
+          EXPIRY:
+          <select class="form-input form-select" id="expiry-filter" onchange="filterTable()" style="width:auto;padding:7px 30px 7px 10px;font-size:12px;">
+            <option value="">All Expiry</option>
+            <option value="expired">Expired Only</option>
+            <option value="expiring">Expiring Soon (≤7d)</option>
+            <option value="fresh">Fresh (>7d)</option>
+          </select>
+        </div>
         <button class="btn btn-sm btn-ghost" onclick="loadItems()">
           <span class="material-icons" style="font-size:16px;">refresh</span>
         </button>
@@ -356,13 +375,14 @@
                     <th>Unit Price</th>
                     <th>In Stock</th>
                     <th>Min Threshold</th>
+                    <th>Expiry / Batch</th>
                     <th>Status</th>
                     <th>Last Restock</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody id="inventory-body">
-                  <tr><td colspan="8" style="text-align:center;padding:40px;color:var(--outline);">Loading inventory…</td></tr>
+                  <tr><td colspan="9" style="text-align:center;padding:40px;color:var(--outline);">Loading inventory…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -534,16 +554,32 @@
             </div>
           </div>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Category</label>
+            <select class="form-input form-select" id="new-item-cat">
+              <option>Staples</option>
+              <option>Oils</option>
+              <option>Cleaning</option>
+              <option>Beverages</option>
+              <option>Dairy</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Batch / Lot #</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">qr_code</span>
+              <input class="form-input" type="text" id="new-item-batch" placeholder="e.g. BATCH-2026-A" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
         <div class="form-group">
-          <label class="form-label">Category</label>
-          <select class="form-input form-select" id="new-item-cat">
-            <option>Staples</option>
-            <option>Oils</option>
-            <option>Cleaning</option>
-            <option>Beverages</option>
-            <option>Dairy</option>
-            <option>Other</option>
-          </select>
+          <label class="form-label">Expiry Date</label>
+          <div class="form-input-icon" style="position:relative;">
+            <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
+            <input class="form-input" type="date" id="new-item-expiry" style="padding-left:40px;"/>
+          </div>
         </div>
         <div id="add-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
@@ -594,16 +630,32 @@
             </div>
           </div>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Category</label>
+            <select class="form-input form-select" id="edit-item-cat">
+              <option>Staples</option>
+              <option>Oils</option>
+              <option>Cleaning</option>
+              <option>Beverages</option>
+              <option>Dairy</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Batch / Lot #</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">qr_code</span>
+              <input class="form-input" type="text" id="edit-item-batch" placeholder="e.g. BATCH-2026-A" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
         <div class="form-group">
-          <label class="form-label">Category</label>
-          <select class="form-input form-select" id="edit-item-cat">
-            <option>Staples</option>
-            <option>Oils</option>
-            <option>Cleaning</option>
-            <option>Beverages</option>
-            <option>Dairy</option>
-            <option>Other</option>
-          </select>
+          <label class="form-label">Expiry Date</label>
+          <div class="form-input-icon" style="position:relative;">
+            <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
+            <input class="form-input" type="date" id="edit-item-expiry" style="padding-left:40px;"/>
+          </div>
         </div>
         <div id="edit-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
@@ -634,20 +686,30 @@
 
   <div class="modal-overlay" id="purchase-order-modal"><div class="modal"><button class="modal-close" onclick="closePurchaseOrderModal()"><span class="material-icons" style="font-size:18px;">close</span></button><div class="modal-title">Create Purchase Order</div><p style="font-size:12px;color:var(--outline);margin:4px 0 16px;">Create an order; inventory remains unchanged until receiving.</p><div style="display:flex;flex-direction:column;gap:13px;"><div class="form-group"><label class="form-label">Supplier</label><select class="form-input form-select" id="po-supplier"></select></div><div class="form-group"><label class="form-label">Product</label><select class="form-input form-select" id="po-product"></select></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Ordered Quantity</label><input class="form-input" id="po-qty" type="number" min="1" value="1"/></div><div class="form-group"><label class="form-label">Unit Cost (₹)</label><input class="form-input" id="po-cost" type="number" min="0" step="0.01" value="0"/></div></div><div class="form-group"><label class="form-label">Notes</label><input class="form-input" id="po-notes" maxlength="255" placeholder="Optional supplier reference"/></div><div id="po-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div><button class="btn btn-primary btn-full" onclick="createPurchaseOrder()"><span class="material-icons">post_add</span> Create Purchase Order</button></div></div></div>
 
-  <!-- ═══ LOW STOCK NOTIFICATION DRAWER / MODAL ═══ -->
+  <!-- ═══ LOW STOCK & EXPIRY NOTIFICATION DRAWER / MODAL ═══ -->
   <div class="modal-overlay" id="alert-drawer-modal">
-    <div class="modal" style="max-width:580px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden;">
-      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:14px;">
+    <div class="modal" style="max-width:620px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:12px;">
         <div style="display:flex;align-items:center;gap:10px;">
-          <div style="width:38px;height:38px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;">
+          <div style="width:38px;height:38px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;" id="drawer-header-icon">
             <span class="material-icons" style="font-size:22px;">notifications_active</span>
           </div>
           <div>
-            <div class="modal-title" style="margin-bottom:2px;font-size:16px;">Low Stock &amp; Depletion Alerts</div>
-            <div style="font-size:11px;color:var(--outline);"><span id="drawer-alert-count">0</span> items below safety threshold</div>
+            <div class="modal-title" style="margin-bottom:2px;font-size:16px;" id="drawer-header-title">Store Telemetry &amp; Alerts</div>
+            <div style="font-size:11px;color:var(--outline);"><span id="drawer-alert-count">0</span> total warnings requiring manager action</div>
           </div>
         </div>
         <button class="modal-close" onclick="toggleAlertDrawer()" style="position:static;"><span class="material-icons" style="font-size:18px;">close</span></button>
+      </div>
+
+      <!-- Drawer Tabs -->
+      <div style="display:flex;gap:8px;margin-bottom:12px;background:#f1f5f9;padding:4px;border-radius:8px;">
+        <button id="alert-tab-low" class="btn btn-sm" style="flex:1;background:white;color:var(--primary);font-weight:700;border:1px solid #cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,0.05);" onclick="switchAlertTab('low')">
+          <span class="material-icons" style="font-size:15px;margin-right:4px;">warning_amber</span> Low Stock (<span id="drawer-low-count">0</span>)
+        </button>
+        <button id="alert-tab-exp" class="btn btn-sm btn-ghost" style="flex:1;color:var(--outline);font-weight:600;" onclick="switchAlertTab('expiry')">
+          <span class="material-icons" style="font-size:15px;margin-right:4px;">event_busy</span> Expiry Risk (<span id="drawer-exp-count">0</span>)
+        </button>
       </div>
 
       <div id="drawer-alerts-list" style="flex:1;overflow-y:auto;padding-right:4px;display:flex;flex-direction:column;gap:10px;">
@@ -692,7 +754,7 @@
       }
       updateKPIs();
       filterTable();
-      fetchLowStockAlerts();
+      fetchAlerts();
     }
 
     /* ── KPI update ── */
@@ -700,12 +762,21 @@
       const total = allItems.length;
       const low = allItems.filter(i => i.stock > 0 && i.stock <= Number(i.min_stock ?? 3)).length;
       const out = allItems.filter(i => i.stock === 0).length;
+      const atRiskExpiry = allItems.filter(i => (i.expiry_status === 'EXPIRED' || i.expiry_status === 'EXPIRING_SOON') && i.stock > 0);
+      const expiredCount = allItems.filter(i => i.expiry_status === 'EXPIRED' && i.stock > 0).length;
       const value = allItems.reduce((s, i) => s + i.stock * i.price, 0);
 
       document.getElementById('kpi-total').textContent = total;
       document.getElementById('kpi-total-sub').textContent = `+${total} this cycle · 99.2% shelf health`;
       document.getElementById('kpi-low').textContent = low;
       document.getElementById('kpi-out').textContent = out;
+      const expKpi = document.getElementById('kpi-expiry');
+      if (expKpi) {
+        expKpi.textContent = atRiskExpiry.length;
+        document.getElementById('kpi-expiry-sub').textContent = expiredCount > 0
+          ? `${expiredCount} expired · immediate action`
+          : `${atRiskExpiry.length} expiring soon (≤7d)`;
+      }
       document.getElementById('kpi-value').textContent = `₹${value.toFixed(2)}`;
       document.getElementById('total-items').textContent = total;
     }
@@ -715,13 +786,22 @@
       const q = document.getElementById('admin-search').value.trim().toLowerCase();
       const cat = document.getElementById('cat-filter').value;
       const status = document.getElementById('status-filter').value;
+      const expFilter = document.getElementById('expiry-filter') ? document.getElementById('expiry-filter').value : '';
 
       filteredItems = allItems.filter(item => {
-        const matchQ = !q || item.name.includes(q) || (SKU_MAP[item.name]||'').toLowerCase().includes(q);
+        const matchQ = !q || item.name.includes(q) || (SKU_MAP[item.name]||'').toLowerCase().includes(q) || (item.batch_number||'').toLowerCase().includes(q);
         const matchCat = !cat || (item.category || 'General') === cat;
         const st = getStatus(item);
         const matchStatus = !status || st === status;
-        return matchQ && matchCat && matchStatus;
+        let matchExp = true;
+        if (expFilter === 'expired') {
+          matchExp = item.expiry_status === 'EXPIRED';
+        } else if (expFilter === 'expiring') {
+          matchExp = item.expiry_status === 'EXPIRING_SOON' || item.expiry_status === 'EXPIRED';
+        } else if (expFilter === 'fresh') {
+          matchExp = item.expiry_status === 'GOOD';
+        }
+        return matchQ && matchCat && matchStatus && matchExp;
       });
       currentPage = 1;
       renderTable();
@@ -746,7 +826,7 @@
       document.getElementById('display-range').textContent = total === 0 ? '0' : `${start+1}–${end}`;
 
       if (!pageItems.length) {
-        body.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:40px;color:var(--outline);">
+        body.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:40px;color:var(--outline);">
           <span class="material-icons" style="font-size:28px;opacity:.4;display:block;margin:0 auto 8px;">search_off</span>
           No items match your filters.
         </td></tr>`;
@@ -764,6 +844,16 @@
         const stockClass = { ok:'ok', low:'low', out:'out' }[st];
         const restockDates = { rice:'Today, 06:15 AM', wheat:'Yesterday, 10:00 AM', flour:'Yesterday, 04:30 AM', oil:'2 days ago', daal:'Oct 28, 08:00 AM', soap:'Oct 27, 02:20 PM', surf:'Oct 26, 09:00 AM' };
 
+        let expBadge = '<span style="font-size:11px;color:var(--outline);">No Expiry</span>';
+        if (item.expiry_status === 'EXPIRED') {
+          expBadge = `<span class="badge badge-error" style="font-size:10px;padding:2px 6px;"><span class="badge-dot badge-dot-error"></span>Expired (${Math.abs(item.days_to_expiry)}d)</span>`;
+        } else if (item.expiry_status === 'EXPIRING_SOON') {
+          expBadge = `<span class="badge badge-warning" style="font-size:10px;padding:2px 6px;"><span class="badge-dot badge-dot-warning"></span>Exp: ${item.expiry_date} (${item.days_to_expiry}d)</span>`;
+        } else if (item.expiry_date) {
+          expBadge = `<span class="badge badge-success" style="font-size:10px;padding:2px 6px;">Exp: ${item.expiry_date}</span>`;
+        }
+        const batchBadge = item.batch_number ? `<div style="font-size:10px;color:var(--outline);margin-top:2px;font-family:monospace;">Lot: ${item.batch_number}</div>` : '';
+
         return `<tr id="row-${item.name}" onclick="selectItem('${item.name}')" style="cursor:pointer;" ${selectedItem===item.name?'class="selected-row"':''}>
           <td>
             <div class="prod-info">
@@ -778,6 +868,7 @@
           <td style="font-weight:700;">₹${item.price.toFixed(2)}<span style="font-size:10px;font-weight:500;color:var(--outline);">/unit</span></td>
           <td><span class="stock-num ${stockClass}">${item.stock}</span></td>
           <td style="color:var(--outline);font-size:12px;">${item.min_stock ?? 3}</td>
+          <td><div>${expBadge}${batchBadge}</div></td>
           <td><span class="badge ${stBadges[st]}"><span class="badge-dot badge-dot-${st==='ok'?'success':st==='low'?'warning':'error'}"></span>${stLabels[st]}</span></td>
           <td style="font-size:11px;color:var(--outline);">${restockDates[item.name]||'N/A'}</td>
           <td>
@@ -879,6 +970,8 @@
       const qty = parseInt(document.getElementById('new-item-qty').value);
       const price = parseFloat(document.getElementById('new-item-price').value);
       const cat = document.getElementById('new-item-cat').value;
+      const batch = document.getElementById('new-item-batch') ? document.getElementById('new-item-batch').value.trim() : '';
+      const expiry = document.getElementById('new-item-expiry') ? document.getElementById('new-item-expiry').value.trim() : '';
       const errBox = document.getElementById('add-error');
       const errText = document.getElementById('add-error-text');
       errBox.classList.add('hidden');
@@ -893,7 +986,7 @@
 
       const res = await fetch('/api/admin/add_item', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({item: name, qty, price, category: cat})
+        body: JSON.stringify({item: name, qty, price, category: cat, batch_number: batch || null, expiry_date: expiry || null})
       });
       const data = await res.json();
 
@@ -906,6 +999,8 @@
         document.getElementById('new-item-name').value = '';
         document.getElementById('new-item-qty').value = '';
         document.getElementById('new-item-price').value = '';
+        if (document.getElementById('new-item-batch')) document.getElementById('new-item-batch').value = '';
+        if (document.getElementById('new-item-expiry')) document.getElementById('new-item-expiry').value = '';
         await loadItems();
       } else {
         errText.textContent = data.message;
@@ -923,6 +1018,8 @@
       document.getElementById('edit-item-price').value = item.price;
       const catSelect = document.getElementById('edit-item-cat');
       if (catSelect) catSelect.value = item.category || 'General';
+      if (document.getElementById('edit-item-batch')) document.getElementById('edit-item-batch').value = item.batch_number || '';
+      if (document.getElementById('edit-item-expiry')) document.getElementById('edit-item-expiry').value = item.expiry_date || '';
       document.getElementById('edit-error').classList.add('hidden');
       document.getElementById('edit-modal').classList.add('open');
     }
@@ -937,6 +1034,8 @@
       const qty = parseInt(document.getElementById('edit-item-qty').value);
       const price = parseFloat(document.getElementById('edit-item-price').value);
       const category = document.getElementById('edit-item-cat').value;
+      const batch = document.getElementById('edit-item-batch') ? document.getElementById('edit-item-batch').value.trim() : '';
+      const expiry = document.getElementById('edit-item-expiry') ? document.getElementById('edit-item-expiry').value.trim() : '';
       const errBox = document.getElementById('edit-error');
       const errText = document.getElementById('edit-error-text');
       errBox.classList.add('hidden');
@@ -953,7 +1052,14 @@
         const res = await fetch(`/api/admin/product/${encodeURIComponent(origName)}`, {
           method: 'PUT',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({new_name: newName, stock: qty, price: price, category: category})
+          body: JSON.stringify({
+            new_name: newName,
+            stock: qty,
+            price: price,
+            category: category,
+            batch_number: batch || null,
+            expiry_date: expiry || null
+          })
         });
         const data = await res.json();
         btn.disabled = false;
@@ -1163,58 +1269,108 @@
       catch(error) { showToast(error.message,'error'); }
     }
 
-    /* ── Low Stock Alert Drawer & Monitoring ── */
+    /* ── Store Telemetry & Alerts Drawer (Low Stock + Expiry Tracking) ── */
     let currentAlerts = [];
+    let currentExpiryAlerts = [];
+    let currentAlertTab = 'low';
+
+    async function fetchAlerts() {
+      await Promise.all([fetchLowStockAlerts(), fetchExpiryAlerts()]);
+      updateGlobalAlertBadgesAndBanner();
+      renderDrawerContent();
+    }
 
     async function fetchLowStockAlerts() {
       try {
         const res = await fetch('/api/admin/low_stock_alerts');
-        if (!res.ok) return;
-        const data = await res.json();
-        currentAlerts = data.alerts || [];
-
-        // Update Header Badge
-        const badge = document.getElementById('notification-badge');
-        const count = data.total_alerts || 0;
-        if (badge) {
-          badge.textContent = count;
-          if (count > 0) {
-            badge.classList.remove('hidden');
-          } else {
-            badge.classList.add('hidden');
-          }
+        if (res.ok) {
+          const data = await res.json();
+          currentAlerts = data.alerts || [];
+          const lowCountEl = document.getElementById('drawer-low-count');
+          if (lowCountEl) lowCountEl.textContent = currentAlerts.length;
         }
+      } catch (err) {
+        console.error('Failed fetching low stock alerts:', err);
+      }
+    }
 
-        // Update Low Stock Banner
-        const banner = document.getElementById('low-stock-banner');
-        if (banner) {
-          if (count > 0) {
-            banner.classList.remove('hidden');
-            const bCount = document.getElementById('banner-count');
-            if (bCount) bCount.textContent = count;
-            const bTitle = document.getElementById('banner-title');
-            if (bTitle) {
-              bTitle.textContent = data.critical_count > 0 
-                ? `CRITICAL ALERT: ${data.critical_count} item(s) depleted and ${data.warning_count} running low!`
-                : `Low Stock Warning: ${count} product(s) below reorder threshold.`;
-            }
-          } else {
-            banner.classList.add('hidden');
-          }
+    async function fetchExpiryAlerts() {
+      try {
+        const res = await fetch('/api/admin/expiry_alerts?days=7');
+        if (res.ok) {
+          const data = await res.json();
+          currentExpiryAlerts = data.alerts || [];
+          const expCountEl = document.getElementById('drawer-exp-count');
+          if (expCountEl) expCountEl.textContent = currentExpiryAlerts.length;
         }
+      } catch (err) {
+        console.error('Failed fetching expiry alerts:', err);
+      }
+    }
 
-        // Update Drawer Content
-        const drawerCount = document.getElementById('drawer-alert-count');
-        if (drawerCount) drawerCount.textContent = count;
+    function updateGlobalAlertBadgesAndBanner() {
+      const totalAlerts = currentAlerts.length + currentExpiryAlerts.length;
+      const badge = document.getElementById('notification-badge');
+      if (badge) {
+        badge.textContent = totalAlerts;
+        if (totalAlerts > 0) {
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
+      }
 
-        const list = document.getElementById('drawer-alerts-list');
-        if (!list) return;
+      const drawerCount = document.getElementById('drawer-alert-count');
+      if (drawerCount) drawerCount.textContent = totalAlerts;
 
-        if (count === 0) {
+      const banner = document.getElementById('low-stock-banner');
+      if (banner) {
+        if (totalAlerts > 0) {
+          banner.classList.remove('hidden');
+          const bCount = document.getElementById('banner-count');
+          if (bCount) bCount.textContent = totalAlerts;
+          const bTitle = document.getElementById('banner-title');
+          const bSub = document.getElementById('banner-sub');
+          const expiredItems = currentExpiryAlerts.filter(i => i.is_expired);
+          const outItems = currentAlerts.filter(i => i.is_depleted);
+
+          if (expiredItems.length > 0 || outItems.length > 0) {
+            bTitle.textContent = `URGENT ACTION: ${expiredItems.length} expired product(s) and ${outItems.length} stockout(s) detected!`;
+            bSub.textContent = 'Dispose expired goods immediately and replenish depleted stock to maintain store operations.';
+          } else {
+            bTitle.textContent = `Operational Warning: ${currentAlerts.length} low stock & ${currentExpiryAlerts.length} expiring soon product(s).`;
+            bSub.textContent = 'Review safety thresholds and clearance opportunities to prevent stockouts and inventory wastage.';
+          }
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
+    }
+
+    function switchAlertTab(tab) {
+      currentAlertTab = tab;
+      const tabLow = document.getElementById('alert-tab-low');
+      const tabExp = document.getElementById('alert-tab-exp');
+      if (tab === 'low') {
+        if (tabLow) { tabLow.className = 'btn btn-sm'; tabLow.style = 'flex:1;background:white;color:var(--primary);font-weight:700;border:1px solid #cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,0.05);'; }
+        if (tabExp) { tabExp.className = 'btn btn-sm btn-ghost'; tabExp.style = 'flex:1;color:var(--outline);font-weight:600;'; }
+      } else {
+        if (tabExp) { tabExp.className = 'btn btn-sm'; tabExp.style = 'flex:1;background:white;color:#b91c1c;font-weight:700;border:1px solid #cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,0.05);'; }
+        if (tabLow) { tabLow.className = 'btn btn-sm btn-ghost'; tabLow.style = 'flex:1;color:var(--outline);font-weight:600;'; }
+      }
+      renderDrawerContent();
+    }
+
+    function renderDrawerContent() {
+      const list = document.getElementById('drawer-alerts-list');
+      if (!list) return;
+
+      if (currentAlertTab === 'low') {
+        if (currentAlerts.length === 0) {
           list.innerHTML = `
             <div style="text-align:center;padding:36px 16px;color:var(--outline);">
               <span class="material-icons" style="font-size:42px;color:var(--primary);opacity:0.8;display:block;margin:0 auto 8px;">verified</span>
-              <div style="font-weight:700;font-size:14px;color:var(--on-surface);">Healthy Inventory</div>
+              <div style="font-weight:700;font-size:14px;color:var(--on-surface);">Healthy Stock Levels</div>
               <div style="font-size:12px;margin-top:4px;">All active products are currently above their safety reorder thresholds.</div>
             </div>`;
           return;
@@ -1260,19 +1416,119 @@
               </div>
             </div>`;
         }).join('');
-      } catch (err) {
-        console.error('Failed fetching low stock alerts:', err);
+      } else {
+        if (currentExpiryAlerts.length === 0) {
+          list.innerHTML = `
+            <div style="text-align:center;padding:36px 16px;color:var(--outline);">
+              <span class="material-icons" style="font-size:42px;color:var(--primary);opacity:0.8;display:block;margin:0 auto 8px;">verified_user</span>
+              <div style="font-weight:700;font-size:14px;color:var(--on-surface);">No Expiry Risk Detected</div>
+              <div style="font-size:12px;margin-top:4px;">No products are expired or nearing expiration within the 7-day safety window.</div>
+            </div>`;
+          return;
+        }
+
+        list.innerHTML = currentExpiryAlerts.map(item => {
+          const isExp = item.is_expired;
+          const emoji = EMOJI_MAP[item.name] || '🛒';
+          const badgeClass = isExp ? 'badge-error' : 'badge-warning';
+          const badgeText = item.status_label;
+          const dotClass = isExp ? 'badge-dot-error' : 'badge-dot-warning';
+
+          return `
+            <div class="alert-item-card" style="border:1px solid ${isExp ? '#fca5a5' : '#fde047'};background:${isExp ? '#fef2f2' : '#fefce8'};border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="display:flex;gap:10px;align-items:center;">
+                  <div style="width:36px;height:36px;border-radius:8px;background:white;display:flex;align-items:center;justify-content:center;font-size:20px;border:1px solid #e2e8f0;">
+                    ${emoji}
+                  </div>
+                  <div>
+                    <div style="font-size:13px;font-weight:800;color:var(--on-surface);">${item.display_name}</div>
+                    <div style="font-size:10px;color:var(--outline);">${item.sku} · Lot: ${item.batch_number || 'N/A'}</div>
+                  </div>
+                </div>
+                <span class="badge ${badgeClass}" style="font-size:10px;padding:3px 8px;">
+                  <span class="badge-dot ${dotClass}"></span>${badgeText}
+                </span>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;background:rgba(255,255,255,0.75);border-radius:8px;padding:8px 10px;font-size:11px;gap:6px;">
+                <div>Expiry Date: <strong style="color:${isExp ? '#b91c1c' : '#854d0e'};">${item.expiry_date}</strong></div>
+                <div style="text-align:right;">Stock in Store: <strong>${item.stock} units</strong></div>
+                <div style="grid-column:1/-1;color:#475569;">At-Risk Value: <strong>₹${item.inventory_value.toFixed(2)}</strong> (₹${item.price.toFixed(2)}/unit)</div>
+              </div>
+
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+                <button class="btn btn-secondary btn-sm" onclick="viewItemInCatalog('${item.name}')" style="font-size:11px;padding:4px 10px;">
+                  <span class="material-icons" style="font-size:14px;">visibility</span> Inspect
+                </button>
+                ${!isExp ? `
+                <button class="btn btn-secondary btn-sm" onclick="applyClearanceMarkdown('${item.name}', 20)" style="font-size:11px;padding:4px 10px;background:#fef3c7;color:#92400e;border-color:#fde68a;">
+                  <span class="material-icons" style="font-size:14px;">percent</span> Markdown -20%
+                </button>` : ''}
+                <button class="btn btn-sm" onclick="writeOffExpiredItem('${item.name}', ${item.stock})" style="font-size:11px;padding:4px 12px;background:#dc2626;color:white;border:none;border-radius:6px;font-weight:700;cursor:pointer;">
+                  <span class="material-icons" style="font-size:14px;vertical-align:middle;">delete_forever</span> Dispose Stock (${item.stock})
+                </button>
+              </div>
+            </div>`;
+        }).join('');
       }
     }
 
-    function toggleAlertDrawer() {
+    async function writeOffExpiredItem(itemName, stockQty) {
+      if (!confirm(`Are you sure you want to write off and dispose ${stockQty} units of expired '${capitalize(itemName)}'? This will update stock to 0 and log an audit movement.`)) {
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/product/write_off_expired', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name: itemName, reason: 'Expired stock disposal from alert drawer' })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message, 'success');
+          await loadItems();
+          await fetchAlerts();
+        } else {
+          showToast(data.message || 'Write off failed.', 'error');
+        }
+      } catch (e) {
+        showToast('Network error during stock write-off.', 'error');
+      }
+    }
+
+    async function applyClearanceMarkdown(itemName, discountPercent) {
+      if (!confirm(`Apply a ${discountPercent}% clearance markdown discount to '${capitalize(itemName)}'?`)) {
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/product/markdown', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name: itemName, discount_percent: discountPercent })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message, 'success');
+          await loadItems();
+          await fetchAlerts();
+        } else {
+          showToast(data.message || 'Markdown failed.', 'error');
+        }
+      } catch (e) {
+        showToast('Network error during markdown.', 'error');
+      }
+    }
+
+    function toggleAlertDrawer(preferredTab = null) {
       const modal = document.getElementById('alert-drawer-modal');
       if (!modal) return;
       if (modal.classList.contains('open')) {
         modal.classList.remove('open');
       } else {
+        if (preferredTab) switchAlertTab(preferredTab);
         modal.classList.add('open');
-        fetchLowStockAlerts();
+        fetchAlerts();
       }
     }
 
@@ -1295,7 +1551,7 @@
         if (data.success) {
           showToast(data.message, 'success');
           await loadItems();
-          await fetchLowStockAlerts();
+          await fetchAlerts();
         } else {
           showToast(data.message || 'Restock failed.', 'error');
         }
@@ -1305,7 +1561,17 @@
     }
 
     function filterTableQuick(status) {
-      document.getElementById('status-filter').value = status;
+      if (status === 'expiring' || status === 'expired') {
+        if (document.getElementById('expiry-filter')) {
+          document.getElementById('expiry-filter').value = status;
+        }
+        document.getElementById('status-filter').value = '';
+      } else {
+        if (document.getElementById('expiry-filter')) {
+          document.getElementById('expiry-filter').value = '';
+        }
+        document.getElementById('status-filter').value = status;
+      }
       document.getElementById('admin-search').value = '';
       filterTable();
       document.getElementById('inventory-table').scrollIntoView({ behavior: 'smooth' });
@@ -1314,6 +1580,7 @@
     function viewItemInCatalog(name) {
       toggleAlertDrawer();
       document.getElementById('status-filter').value = '';
+      if (document.getElementById('expiry-filter')) document.getElementById('expiry-filter').value = '';
       document.getElementById('admin-search').value = name;
       filterTable();
       selectItem(name);

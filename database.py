@@ -10,7 +10,7 @@ import csv
 import os
 from decimal import Decimal, ROUND_HALF_UP
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 from sqlalchemy import (
     Column,
@@ -129,12 +129,38 @@ class Product(Base):
     purchase_cost = Column(Float, nullable=False, default=0.0)
     min_stock = Column(Integer, nullable=False, default=3)
     expiry_date = Column(String(10), nullable=True)
+    batch_number = Column(String(50), nullable=True)
     image_url = Column(String(255), nullable=True)
     is_active = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     def to_dict(self):
+        days_to_expiry = None
+        expiry_status = "NOT_SET"
+        expiry_urgency = "NONE"
+        if self.expiry_date:
+            try:
+                exp_d = datetime.strptime(str(self.expiry_date).strip(), "%Y-%m-%d").date()
+                days_to_expiry = (exp_d - date.today()).days
+                if days_to_expiry < 0:
+                    expiry_status = "EXPIRED"
+                    expiry_urgency = "EXPIRED"
+                elif days_to_expiry <= 3:
+                    expiry_status = "EXPIRING_SOON"
+                    expiry_urgency = "CRITICAL"
+                elif days_to_expiry <= 7:
+                    expiry_status = "EXPIRING_SOON"
+                    expiry_urgency = "WARNING"
+                elif days_to_expiry <= 30:
+                    expiry_status = "GOOD"
+                    expiry_urgency = "LOW"
+                else:
+                    expiry_status = "GOOD"
+                    expiry_urgency = "GOOD"
+            except Exception:
+                pass
+
         return {
             "name": self.name,
             "price": float(self.price),
@@ -145,6 +171,10 @@ class Product(Base):
             "purchase_cost": float(self.purchase_cost or 0),
             "min_stock": int(self.min_stock or 0),
             "expiry_date": self.expiry_date or "",
+            "batch_number": self.batch_number or "",
+            "days_to_expiry": days_to_expiry,
+            "expiry_status": expiry_status,
+            "expiry_urgency": expiry_urgency,
             "image_url": self.image_url or "",
             "is_active": bool(self.is_active),
         }
@@ -313,6 +343,7 @@ def init_db():
             migrations = {
                 "sku": "VARCHAR(64)", "barcode": "VARCHAR(64)", "purchase_cost": "FLOAT DEFAULT 0",
                 "min_stock": "INTEGER DEFAULT 3", "expiry_date": "VARCHAR(10)",
+                "batch_number": "VARCHAR(50)",
                 "image_url": "VARCHAR(255)", "is_active": "INTEGER DEFAULT 1",
             }
             for column, definition in migrations.items():
@@ -490,7 +521,7 @@ def add_product(name, price, qty, category="General"):
 
 
 def create_product(name, price, stock, category="General", sku=None, barcode=None,
-                   purchase_cost=0, min_stock=3, expiry_date=None, image_url=None):
+                   purchase_cost=0, min_stock=3, expiry_date=None, image_url=None, batch_number=None):
     """
     Explicitly create a new product.
     Returns error if the product name already exists or inputs are invalid.
@@ -519,6 +550,15 @@ def create_product(name, price, stock, category="General", sku=None, barcode=Non
     if cost_val < 0 or min_stock_val < 0:
         return {"success": False, "message": "Purchase cost and minimum stock cannot be negative."}
 
+    exp_clean = str(expiry_date).strip() if expiry_date else None
+    if exp_clean:
+        try:
+            datetime.strptime(exp_clean, "%Y-%m-%d")
+        except ValueError:
+            return {"success": False, "message": "Expiry date must be in YYYY-MM-DD format."}
+
+    batch_clean = str(batch_number).strip() if batch_number else None
+
     with get_db() as db:
         existing = db.query(Product).filter(Product.name == clean_name).first()
         if existing:
@@ -533,7 +573,8 @@ def create_product(name, price, stock, category="General", sku=None, barcode=Non
             price=price_val,
             stock=stock_val,
             category=clean_cat, sku=sku_clean or None, barcode=barcode_clean or None,
-            purchase_cost=cost_val, min_stock=min_stock_val, expiry_date=expiry_date or None,
+            purchase_cost=cost_val, min_stock=min_stock_val, expiry_date=exp_clean or None,
+            batch_number=batch_clean or None,
             image_url=image_url or None
         )
         db.add(prod)
@@ -613,7 +654,7 @@ def update_product(name, new_name=None, price=None, stock=None, category=None, *
         if category is not None:
             prod.category = str(category).strip() or "General"
 
-        for field in ("sku", "barcode", "expiry_date", "image_url"):
+        for field in ("sku", "barcode", "batch_number", "image_url"):
             if field in metadata and metadata[field] is not None:
                 value = str(metadata[field]).strip() or None
                 if field in ("sku", "barcode") and value:
@@ -621,6 +662,14 @@ def update_product(name, new_name=None, price=None, stock=None, category=None, *
                     if conflict:
                         return {"success": False, "message": f"That {field} is already assigned to another product."}
                 setattr(prod, field, value)
+        if "expiry_date" in metadata and metadata["expiry_date"] is not None:
+            exp_val = str(metadata["expiry_date"]).strip() or None
+            if exp_val:
+                try:
+                    datetime.strptime(exp_val, "%Y-%m-%d")
+                except ValueError:
+                    return {"success": False, "message": "Expiry date must be in YYYY-MM-DD format."}
+            prod.expiry_date = exp_val
         for field in ("purchase_cost", "min_stock"):
             if field in metadata and metadata[field] is not None:
                 try:
@@ -1078,6 +1127,13 @@ def reserve_stock_and_add_to_cart(session_id, item_name, qty, customer_id=None):
         prod = db.query(Product).filter(Product.name == clean_name).with_for_update().first()
         if not prod:
             return {"success": False, "message": f"'{clean_name.capitalize()}' is not available.", "status": 404}
+        if prod.expiry_date:
+            try:
+                exp_d = datetime.strptime(str(prod.expiry_date).strip(), "%Y-%m-%d").date()
+                if exp_d < date.today():
+                    return {"success": False, "message": f"Cannot add expired product '{clean_name.capitalize()}' (Expired on {prod.expiry_date}).", "status": 400}
+            except Exception:
+                pass
         existing_qty = 0
         query = db.query(CartItem).filter(CartItem.item_name == clean_name)
         if customer_id:
@@ -1205,6 +1261,13 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
             prod = db.query(Product).filter(Product.name == it.item_name).with_for_update().first()
             if not prod or not prod.is_active:
                 return {"success": False, "message": f"'{it.item_name}' is no longer available.", "status": 400}
+            if prod.expiry_date:
+                try:
+                    exp_d = datetime.strptime(str(prod.expiry_date).strip(), "%Y-%m-%d").date()
+                    if exp_d < date.today():
+                        return {"success": False, "message": f"Cannot checkout expired product '{prod.name.capitalize()}' (Expired on {prod.expiry_date}). Please remove it.", "status": 400}
+                except Exception:
+                    pass
             if it.qty > prod.stock:
                 return {"success": False, "message": f"Insufficient stock for {it.item_name}. Available: {prod.stock}.", "status": 409}
             unit_price = float(prod.price)
@@ -1238,6 +1301,7 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
         sold_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         low_stock_alerts = []
+        expiry_alerts = []
         # Persist sale lines
         for item in receipt:
             prod = db.query(Product).filter(Product.name == item["name"]).with_for_update().first()
@@ -1253,6 +1317,19 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
                     "status": "OUT_OF_STOCK" if prod.stock == 0 else "LOW_STOCK",
                     "message": f"'{prod.name.capitalize()}' is now {'depleted (0 units)' if prod.stock == 0 else f'low stock ({prod.stock} units remaining)'}."
                 })
+            if prod.expiry_date:
+                try:
+                    exp_d = datetime.strptime(str(prod.expiry_date).strip(), "%Y-%m-%d").date()
+                    days_left = (exp_d - date.today()).days
+                    if 0 <= days_left <= 7:
+                        expiry_alerts.append({
+                            "name": prod.name,
+                            "expiry_date": prod.expiry_date,
+                            "days_remaining": days_left,
+                            "message": f"'{prod.name.capitalize()}' expires in {days_left} day{'s' if days_left != 1 else ''} ({prod.expiry_date})."
+                        })
+                except Exception:
+                    pass
             sale = Sale(
                 session_id=str(session_id) if session_id else "",
                 customer_id=int(customer_id) if customer_id else None,
@@ -1283,6 +1360,7 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
             "tender_amount": actual_tender,
             "change_due": change_due,
             "low_stock_alerts": low_stock_alerts,
+            "expiry_alerts": expiry_alerts,
             "customer": {
                 "id": customer_id,
                 "name": customer_name,
@@ -1292,11 +1370,12 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
         }
 
 
-def get_inventory_movements(limit=100, product_name=None, direction=None):
+def get_inventory_movements(limit=100, product_name=None, direction=None, product=None):
+    clean_target = product_name or product
     with get_db() as db:
         query = db.query(InventoryMovement)
-        if product_name:
-            query = query.filter(InventoryMovement.product_name == str(product_name).strip().lower())
+        if clean_target:
+            query = query.filter(InventoryMovement.product_name == str(clean_target).strip().lower())
         if direction == "in":
             query = query.filter(InventoryMovement.quantity_delta > 0)
         elif direction == "out":
@@ -1527,6 +1606,176 @@ def quick_restock_product(name, restock_qty, reference="Quick Restock Alert"):
         return {
             "success": True,
             "message": f"Successfully restocked {qty_int} units for '{prod.name.capitalize()}'. New stock: {prod.stock}.",
+            "product": prod.to_dict()
+        }
+
+
+# ── Expiry Tracking & Alert Operations ──────────────────────────────
+def get_expiry_alerts(days_threshold=7):
+    """
+    Retrieve all products that have an expiry date configured and are either
+    already EXPIRED or EXPIRING_SOON (within days_threshold days).
+    Provides urgency classification, days remaining, at-risk inventory value,
+    and batch numbers for stock management and compliance.
+    """
+    with get_db() as db:
+        products = db.query(Product).filter(
+            Product.is_active == 1,
+            Product.expiry_date.isnot(None),
+            Product.expiry_date != ""
+        ).all()
+
+        today = date.today()
+        expired_list = []
+        expiring_soon_list = []
+        total_at_risk_value = 0.0
+
+        for p in products:
+            try:
+                exp_d = datetime.strptime(str(p.expiry_date).strip(), "%Y-%m-%d").date()
+            except Exception:
+                continue
+
+            days_remaining = (exp_d - today).days
+            inventory_value = round(float(p.price) * int(p.stock), 2)
+
+            if days_remaining < 0:
+                status = "EXPIRED"
+                urgency = "EXPIRED"
+                status_label = f"EXPIRED ({abs(days_remaining)}d ago)"
+            elif days_remaining <= 3:
+                status = "EXPIRING_SOON"
+                urgency = "CRITICAL"
+                status_label = f"EXPIRING ({days_remaining}d left)"
+            elif days_remaining <= days_threshold:
+                status = "EXPIRING_SOON"
+                urgency = "WARNING"
+                status_label = f"EXPIRING ({days_remaining}d left)"
+            else:
+                continue  # Fresh / not nearing expiry
+
+            item_info = {
+                "name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": p.sku or f"GP-{p.id:05d}",
+                "barcode": p.barcode or "",
+                "category": p.category or "General",
+                "price": float(p.price),
+                "stock": int(p.stock),
+                "batch_number": p.batch_number or "",
+                "expiry_date": p.expiry_date,
+                "days_remaining": days_remaining,
+                "status": status,
+                "urgency": urgency,
+                "status_label": status_label,
+                "inventory_value": inventory_value,
+                "is_expired": days_remaining < 0
+            }
+
+            if days_remaining < 0:
+                expired_list.append(item_info)
+            else:
+                expiring_soon_list.append(item_info)
+
+            total_at_risk_value += inventory_value
+
+        expired_list.sort(key=lambda x: x["days_remaining"])
+        expiring_soon_list.sort(key=lambda x: x["days_remaining"])
+        all_alerts = expired_list + expiring_soon_list
+
+        return {
+            "success": True,
+            "total_alerts": len(all_alerts),
+            "expired_count": len(expired_list),
+            "expiring_soon_count": len(expiring_soon_list),
+            "total_at_risk_value": round(total_at_risk_value, 2),
+            "expired": expired_list,
+            "expiring_soon": expiring_soon_list,
+            "alerts": all_alerts
+        }
+
+
+def write_off_expired_stock(name, qty=None, reason="Expired Stock Write-Off", reference="Expiry Audit"):
+    """
+    Safely write off and dispose expired inventory.
+    Reduces stock to 0 (or by qty) and writes an append-only audit trail in InventoryMovement.
+    """
+    clean_name = str(name or "").lower().strip()
+    if not clean_name:
+        return {"success": False, "message": "Product name is required."}
+
+    with get_db() as db:
+        prod = db.query(Product).filter(Product.name == clean_name).with_for_update().first()
+        if not prod:
+            return {"success": False, "message": f"Product '{clean_name.capitalize()}' not found."}
+
+        current_stock = int(prod.stock)
+        if current_stock <= 0:
+            return {"success": False, "message": f"Product '{clean_name.capitalize()}' has no stock to write off (0 units)."}
+
+        if qty is not None:
+            try:
+                write_off_qty = int(qty)
+            except (ValueError, TypeError):
+                return {"success": False, "message": "Invalid write-off quantity."}
+            if write_off_qty <= 0 or write_off_qty > current_stock:
+                return {"success": False, "message": f"Write-off quantity must be between 1 and {current_stock}."}
+        else:
+            write_off_qty = current_stock
+
+        prod.stock -= write_off_qty
+        prod.updated_at = datetime.now(timezone.utc)
+
+        db.add(InventoryMovement(
+            product_name=prod.name,
+            quantity_delta=-write_off_qty,
+            quantity_after=prod.stock,
+            movement_type="write_off",
+            reason=reason or "Expired Stock Write-Off",
+            reference=reference or f"Batch: {prod.batch_number or 'N/A'}"
+        ))
+
+        return {
+            "success": True,
+            "message": f"Successfully wrote off {write_off_qty} expired units of '{prod.name.capitalize()}'. Remaining stock: {prod.stock}.",
+            "product": prod.to_dict(),
+            "written_off_qty": write_off_qty,
+            "remaining_stock": prod.stock
+        }
+
+
+def markdown_product_price(name, discount_percent=20):
+    """
+    Apply a clearance markdown discount to an expiring product to promote rapid liquidation.
+    """
+    clean_name = str(name or "").lower().strip()
+    try:
+        disc = float(discount_percent)
+    except (ValueError, TypeError):
+        return {"success": False, "message": "Invalid discount percentage."}
+
+    if disc <= 0 or disc >= 100:
+        return {"success": False, "message": "Discount percentage must be between 1 and 99."}
+
+    with get_db() as db:
+        prod = db.query(Product).filter(Product.name == clean_name).with_for_update().first()
+        if not prod:
+            return {"success": False, "message": f"Product '{clean_name.capitalize()}' not found."}
+
+        old_price = float(prod.price)
+        new_price = round(old_price * (1.0 - (disc / 100.0)), 2)
+        if new_price <= 0:
+            new_price = 0.01
+
+        prod.price = new_price
+        prod.updated_at = datetime.now(timezone.utc)
+
+        return {
+            "success": True,
+            "message": f"Applied {disc}% clearance markdown on '{prod.name.capitalize()}'. Price reduced from ₹{old_price:.2f} to ₹{new_price:.2f}.",
+            "old_price": old_price,
+            "new_price": new_price,
+            "discount_percent": disc,
             "product": prod.to_dict()
         }
 

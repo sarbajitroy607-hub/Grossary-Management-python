@@ -53,6 +53,22 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **POS Terminal Checkout Warnings**: Real-time warning toasts dispatched to cashier terminals whenever a sale causes a product to breach its safety threshold.
 - **Clickable Dashboard KPI Filtering**: 1-click filtering by clicking "Low Stock Warning" or "Depleted" KPI cards to isolate impacted catalog items.
 
+### 7. ⏳ Product Expiry & Lot/Batch Tracking
+- **Batch & Expiry Date Management**: Products track manufacturing/lot numbers (`batch_number`) and expiration dates (`expiry_date`, YYYY-MM-DD) with ISO validation.
+- **Automated Urgency Classification**:
+  - **`EXPIRED`** (Past expiry date): Red critical alerts, immediate disposal required.
+  - **`EXPIRING_SOON`** (≤ 7 days remaining): Amber warning, clearance markdown recommended.
+  - **`GOOD` / `FRESH`** (> 7 days remaining): Healthy shelf inventory.
+- **Telemetry & Expiry Alerts API (`GET /api/admin/expiry_alerts`)**: Computes days remaining, at-risk inventory value (`stock * price`), and urgency breakdown.
+- **POS Sale Guard**: Prevents selling expired products at checkout with automated cashier terminal blocks (`BLOCKED: Cannot sell expired product`). Expiring-soon items trigger informational POS toasts.
+- **1-Click Expired Stock Disposal (`POST /api/admin/product/write_off_expired`)**: Safely removes expired inventory with automated `InventoryMovement` audit logging (`movement_type: "write_off"`).
+- **Clearance Markdown Promotion (`POST /api/admin/product/markdown`)**: 1-click markdown discount (e.g., -20%) on near-expiry stock to promote fast sell-through.
+- **Admin UI Integration**:
+  - Expiry Risk KPI card with 1-click catalog filter.
+  - Expiry filter dropdown (`All`, `Expired Only`, `Expiring Soon ≤7d`, `Fresh >7d`).
+  - Catalog table `Expiry / Batch` column with visual status badges and lot tags.
+  - Dual-tab Alert Drawer with dedicated **Expiry Risk** monitoring and disposal controls.
+
 ---
 
 ## 📁 Project Structure
@@ -62,7 +78,7 @@ Grossary-Management-python-main/
 ├── app.py                  # Core Flask web application & API routing
 ├── database.py             # SQLAlchemy models, SQLite configuration & CRUD functions
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 19-test automated suite
+├── test_system.py          # Comprehensive 20-test automated suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── products.csv        # Legacy/migration product catalog
@@ -125,7 +141,7 @@ A full automated test suite is provided to verify all core features:
 python test_system.py
 ```
 
-### Test Coverage (19 Comprehensive Tests)
+### Test Coverage (20 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -145,6 +161,7 @@ python test_system.py
 17. `test_17_purchase_order_partial_receipt`: Validates purchase order workflows, item receipt reconciliation, and automatic inventory adjustment.
 18. `test_18_stock_movement_history_filters`: Verifies immutable inventory audit movement logging, filter queries, and historical transaction tracing.
 19. `test_19_low_stock_notification_and_quick_restock`: Verifies real-time low-stock and depletion alert detection, telemetry calculation, 1-click quick restock with audit logging, and checkout warning alerts.
+20. `test_20_product_expiry_tracking`: Tests batch/lot number and expiry tracking, date format validation, EXPIRED / EXPIRING_SOON categorization, POS sale blockage for expired goods, 1-click stock write-off with audit trail, and clearance markdown discounts.
 
 ---
 
