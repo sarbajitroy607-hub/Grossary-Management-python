@@ -4,6 +4,7 @@ test_system.py — Comprehensive automated test suite for SQLite & SQLAlchemy in
 
 import os
 import sys
+import time
 import unittest
 import uuid
 from datetime import datetime
@@ -1051,6 +1052,167 @@ class TestDatabaseAndAPI(unittest.TestCase):
         # Product stock should now be 0
         prod_final = database.get_product(product_name)
         self.assertEqual(prod_final["stock"], 0)
+
+    def test_22_gst_configuration_and_invoices(self):
+        """Test Enterprise GST Configuration, B2B/B2C Tax Invoices, HSN summaries, and IGST/CGST/SGST splits."""
+        unique_suffix = int(time.time() * 1000) % 1000000
+
+        # 1. GST Configuration Initial State & RBAC
+        cfg_init = database.get_gst_config()
+        self.assertIsNotNone(cfg_init)
+        self.assertEqual(cfg_init["store_state_code"], "29")
+        self.assertEqual(cfg_init["tax_mode"], "inclusive")
+
+        # Guest cannot access GST config
+        self.assertEqual(self.client.get("/api/admin/gst/config").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/gst/config", json={"store_name": "Test Store"}).status_code, 403)
+
+        # Cashier can read config, but cannot update
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        cashier_read = self.client.get("/api/admin/gst/config")
+        self.assertEqual(cashier_read.status_code, 200)
+        self.assertTrue(cashier_read.get_json()["success"])
+
+        cashier_post = self.client.post("/api/admin/gst/config", json={"store_name": "Unauthorized Update"})
+        self.assertEqual(cashier_post.status_code, 403)
+        self.client.post("/api/admin/logout")
+
+        # Admin login
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+
+        # Admin invalid GSTIN rejected
+        bad_gstin_res = self.client.post("/api/admin/gst/config", json={"store_gstin": "INVALID123"})
+        self.assertEqual(bad_gstin_res.status_code, 400)
+
+        # Admin updates GST configuration successfully
+        upd_res = self.client.post("/api/admin/gst/config", json={
+            "store_name": "GroceryPro Mega Mart Private Limited",
+            "store_gstin": "29AABCU9603R1ZM",
+            "store_address": "104 MG Road, Brigade Junction, Bengaluru",
+            "store_state": "Karnataka",
+            "store_state_code": "29",
+            "tax_mode": "inclusive",
+            "default_gst_rate": 5.0,
+            "invoice_prefix": "INV",
+            "next_invoice_number": 101
+        })
+        self.assertEqual(upd_res.status_code, 200)
+        upd_json = upd_res.get_json()
+        self.assertTrue(upd_json["success"])
+        self.assertEqual(upd_json["config"]["store_name"], "GroceryPro Mega Mart Private Limited")
+
+        # 2. Product HSN & GST Rate assignment
+        prod_staple = f"gst_rice_{unique_suffix}"
+        prod_clean = f"gst_soap_{unique_suffix}"
+        database.create_product(prod_staple, stock=50, price=100.0, category="Staples", hsn_code="1006", gst_rate=5.0)
+        database.create_product(prod_clean, stock=50, price=200.0, category="Cleaning", hsn_code="3401", gst_rate=18.0)
+
+        p1 = database.get_product(prod_staple)
+        self.assertEqual(p1["hsn_code"], "1006")
+        self.assertEqual(p1["gst_rate"], 5.0)
+
+        p2 = database.get_product(prod_clean)
+        self.assertEqual(p2["hsn_code"], "3401")
+        self.assertEqual(p2["gst_rate"], 18.0)
+
+        # 3. B2C Intra-State Checkout (Customer in Karnataka / 29)
+        # Using a distinct session_id
+        b2c_sid = f"test_gst_b2c_{unique_suffix}"
+        database.add_to_cart_db(b2c_sid, prod_staple, 2) # 2 * 100 = 200 (inclusive 5% GST)
+        database.add_to_cart_db(b2c_sid, prod_clean, 1)  # 1 * 200 = 200 (inclusive 18% GST)
+
+        b2c_checkout = database.atomic_checkout(
+            session_id=b2c_sid,
+            payment_method="Cash",
+            tender_amount=400.0,
+            customer_name="Ramesh Kumar",
+            customer_state_code="29" # Intra-state
+        )
+        self.assertTrue(b2c_checkout["success"])
+        self.assertEqual(b2c_checkout["invoice_type"], "B2C_RETAIL_INVOICE")
+        self.assertFalse(b2c_checkout["is_inter_state"])
+        self.assertIn("INV-", b2c_checkout["invoice_number"])
+        self.assertEqual(b2c_checkout["grand_total"], 400.0)
+
+        # Intra-state tax must split into CGST and SGST equally, IGST = 0
+        self.assertGreater(b2c_checkout["cgst_amount"], 0)
+        self.assertGreater(b2c_checkout["sgst_amount"], 0)
+        self.assertEqual(b2c_checkout["cgst_amount"], b2c_checkout["sgst_amount"])
+        self.assertEqual(b2c_checkout["igst_amount"], 0.0)
+        self.assertAlmostEqual(b2c_checkout["taxable_value"] + b2c_checkout["total_tax"], 400.0, delta=0.05)
+
+        # HSN breakdown check
+        hsn_list = b2c_checkout["hsn_tax_summary"]
+        self.assertEqual(len(hsn_list), 2)
+        hsn_codes = {h["hsn_code"] for h in hsn_list}
+        self.assertIn("1006", hsn_codes)
+        self.assertIn("3401", hsn_codes)
+
+        # 4. B2B Inter-State IGST Checkout (Customer in Maharashtra / 27)
+        b2b_sid = f"test_gst_b2b_{unique_suffix}"
+        database.add_to_cart_db(b2b_sid, prod_staple, 5) # 5 * 100 = 500
+        b2b_checkout = database.atomic_checkout(
+            session_id=b2b_sid,
+            payment_method="UPI",
+            tender_amount=500.0,
+            customer_name="Alpha Traders Ltd",
+            customer_gstin="27AABCT1234F1Z9",
+            company_name="Alpha Traders Ltd",
+            customer_address="Bandra East, Mumbai, Maharashtra",
+            customer_state="Maharashtra",
+            customer_state_code="27" # Inter-state (27 != 29)
+        )
+        self.assertTrue(b2b_checkout["success"])
+        self.assertEqual(b2b_checkout["invoice_type"], "B2B_TAX_INVOICE")
+        self.assertTrue(b2b_checkout["is_inter_state"])
+        self.assertEqual(b2b_checkout["customer_gstin"], "27AABCT1234F1Z9")
+        self.assertEqual(b2b_checkout["place_of_supply"], "27 - Maharashtra")
+
+        # Inter-state must have 100% IGST, CGST = 0, SGST = 0
+        self.assertEqual(b2b_checkout["cgst_amount"], 0.0)
+        self.assertEqual(b2b_checkout["sgst_amount"], 0.0)
+        self.assertGreater(b2b_checkout["igst_amount"], 0.0)
+        self.assertEqual(b2b_checkout["igst_amount"], b2b_checkout["total_tax"])
+
+        # 5. Invoices API and Printable HTML
+        inv_list_res = self.client.get("/api/invoices")
+        self.assertEqual(inv_list_res.status_code, 200)
+        inv_list_data = inv_list_res.get_json()
+        self.assertTrue(inv_list_data["success"])
+        self.assertGreaterEqual(len(inv_list_data["invoices"]), 2)
+
+        # Single invoice lookup by invoice_number
+        b2b_inv_num = b2b_checkout["invoice_number"]
+        inv_single_res = self.client.get(f"/api/invoices/{b2b_inv_num}")
+        self.assertEqual(inv_single_res.status_code, 200)
+        inv_single = inv_single_res.get_json()
+        self.assertTrue(inv_single["success"])
+        self.assertEqual(inv_single["invoice"]["customer_gstin"], "27AABCT1234F1Z9")
+        self.assertEqual(len(inv_single["invoice"]["line_items"]), 1)
+
+        # Printable HTML invoice endpoint
+        html_res = self.client.get(f"/api/invoices/{b2b_inv_num}/html")
+        self.assertEqual(html_res.status_code, 200)
+        html_text = html_res.data.decode("utf-8")
+        self.assertIn("TAX INVOICE", html_text)
+        self.assertIn(b2b_inv_num, html_text)
+        self.assertIn("27AABCT1234F1Z9", html_text)
+        self.assertIn("29AABCU9603R1ZM", html_text)
+        self.assertIn("HSN / SAC", html_text)
+
+        # 6. GSTR Tax Report Summary
+        report_res = self.client.get("/api/admin/gst/tax_report")
+        self.assertEqual(report_res.status_code, 200)
+        report_data = report_res.get_json()
+        self.assertTrue(report_data["success"])
+        summary = report_data["summary"]
+        self.assertGreater(summary["total_taxable_value"], 0)
+        self.assertGreater(summary["total_cgst"], 0)
+        self.assertGreater(summary["total_sgst"], 0)
+        self.assertGreater(summary["total_igst"], 0)
+        self.assertGreater(summary["total_tax_collected"], 0)
+        report_hsns = {h["hsn_code"] for h in report_data.get("hsn_summary", [])}
+        self.assertIn("1006", report_hsns)
 
 
 if __name__ == "__main__":

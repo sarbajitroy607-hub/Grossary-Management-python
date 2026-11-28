@@ -192,6 +192,9 @@
         <a href="#batch-management" class="nav-link" onclick="document.getElementById('batch-management').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">layers</span> Batches &amp; Lot Matrix
         </a>
+        <a href="#gst-management" class="nav-link" onclick="document.getElementById('gst-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">receipt_long</span> GST &amp; Invoices
+        </a>
       </nav>
     </div>
     <div>
@@ -234,6 +237,9 @@
             </button>
             <button class="btn btn-secondary btn-sm" onclick="document.getElementById('batch-management').scrollIntoView({behavior:'smooth'})">
               <span class="material-icons">layers</span> Batches &amp; Lots
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('gst-management').scrollIntoView({behavior:'smooth'})">
+              <span class="material-icons">receipt_long</span> GST &amp; Invoices
             </button>
             <button class="btn btn-secondary btn-sm" onclick="exportInventoryCsv()">
               <span class="material-icons">upload_file</span> Bulk CSV Import
@@ -580,6 +586,103 @@
         </div>
       </section>
 
+      <!-- ═══ GST CONFIGURATION & INVOICE MANAGEMENT ═══ -->
+      <section class="table-card mb-lg" id="gst-management" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title">GST Configuration &amp; Tax Invoices</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Enterprise GST compliance, intra-state (CGST+SGST) vs inter-state (IGST), consecutive tax invoice ledger &amp; HSN reports
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary btn-sm" onclick="loadGstTaxReport(); loadInvoices();">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openGstConfigModal()">
+              <span class="material-icons">tune</span> Configure GST Settings
+            </button>
+          </div>
+        </div>
+
+        <!-- Store GST Configuration Banner Strip -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:12px var(--space-lg);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;font-size:12px;">
+            <div><span style="color:var(--outline);">Store GSTIN:</span> <strong id="gst-disp-gstin" style="font-family:monospace;color:var(--primary);margin-left:4px;">—</strong></div>
+            <div><span style="color:var(--outline);">Legal Name:</span> <strong id="gst-disp-name" style="margin-left:4px;">—</strong></div>
+            <div><span style="color:var(--outline);">Jurisdiction:</span> <strong id="gst-disp-jurisdiction" style="margin-left:4px;">—</strong></div>
+            <div><span style="color:var(--outline);">Tax Mode:</span> <span id="gst-disp-mode" class="badge" style="background:#e0f2fe;color:#0284c7;font-weight:700;margin-left:4px;">—</span></div>
+          </div>
+        </div>
+
+        <!-- GSTR Telemetry Counters -->
+        <div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">Taxable Sales</div>
+            <div style="font-size:18px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="kpi-gst-taxable">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">Net base turnover</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">CGST (Intra-State)</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="kpi-gst-cgst">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">Central GST pool</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">SGST (Intra-State)</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="kpi-gst-sgst">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">State GST pool</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">IGST (Inter-State)</div>
+            <div style="font-size:18px;font-weight:800;color:#7c3aed;margin-top:4px;" id="kpi-gst-igst">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">Integrated interstate</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);letter-spacing:0.04em;">Total GST Collected</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="kpi-gst-total">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">GSTR liability pool</div>
+          </div>
+        </div>
+
+        <!-- Filter bar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:0 var(--space-lg) var(--space-md);flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="invoice-search" class="form-input" placeholder="Search Invoice # / GSTIN / Customer…" style="width:260px;font-size:12px;" oninput="filterInvoices()"/>
+            <select class="form-input form-select" id="invoice-filter-type" onchange="filterInvoices()" style="width:auto;font-size:12px;">
+              <option value="">All Invoice Types</option>
+              <option value="B2B_TAX_INVOICE">B2B Tax Invoices</option>
+              <option value="B2C_RETAIL_INVOICE">B2C Retail Invoices</option>
+            </select>
+          </div>
+          <div style="font-size:12px;color:var(--outline);">
+            <span>Total Invoices: <strong id="kpi-invoice-count" style="color:var(--on-surface);">0</strong></span>
+          </div>
+        </div>
+
+        <!-- Invoices Table -->
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Invoice #</th>
+                <th>Date &amp; Time</th>
+                <th>Recipient / GSTIN</th>
+                <th>Type</th>
+                <th>Taxable Value</th>
+                <th>CGST</th>
+                <th>SGST</th>
+                <th>IGST</th>
+                <th>Grand Total</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="invoices-body">
+              <tr><td colspan="10" style="text-align:center;padding:32px;color:var(--outline);">Loading invoice ledger…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -640,12 +743,31 @@
             </div>
           </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Expiry Date</label>
-          <div class="form-input-icon" style="position:relative;">
-            <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
-            <input class="form-input" type="date" id="new-item-expiry" style="padding-left:40px;"/>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Expiry Date</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
+              <input class="form-input" type="date" id="new-item-expiry" style="padding-left:40px;"/>
+            </div>
           </div>
+          <div class="form-group">
+            <label class="form-label">HSN / SAC Code</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">tag</span>
+              <input class="form-input" type="text" id="new-item-hsn" placeholder="e.g. 1006" value="1006" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">GST Tax Rate (%)</label>
+          <select class="form-input form-select" id="new-item-gst">
+            <option value="0">0% (Nil / Exempt)</option>
+            <option value="5" selected>5% (Staples / Groceries)</option>
+            <option value="12">12% (Processed Foods)</option>
+            <option value="18">18% (Standard Retail)</option>
+            <option value="28">28% (Luxury Goods)</option>
+          </select>
         </div>
         <div id="add-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
@@ -716,12 +838,31 @@
             </div>
           </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Expiry Date</label>
-          <div class="form-input-icon" style="position:relative;">
-            <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
-            <input class="form-input" type="date" id="edit-item-expiry" style="padding-left:40px;"/>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Expiry Date</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
+              <input class="form-input" type="date" id="edit-item-expiry" style="padding-left:40px;"/>
+            </div>
           </div>
+          <div class="form-group">
+            <label class="form-label">HSN / SAC Code</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">tag</span>
+              <input class="form-input" type="text" id="edit-item-hsn" placeholder="e.g. 1006" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">GST Tax Rate (%)</label>
+          <select class="form-input form-select" id="edit-item-gst">
+            <option value="0">0% (Nil / Exempt)</option>
+            <option value="5">5% (Staples / Groceries)</option>
+            <option value="12">12% (Processed Foods)</option>
+            <option value="18">18% (Standard Retail)</option>
+            <option value="28">28% (Luxury Goods)</option>
+          </select>
         </div>
         <div id="edit-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
@@ -880,6 +1021,111 @@
       <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
         <span style="font-size:11px;color:var(--outline);"><span class="badge-dot badge-dot-error" style="display:inline-block;margin-right:4px;"></span>Live Telemetry Monitoring</span>
         <button class="btn btn-secondary btn-sm" onclick="toggleAlertDrawer()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ GST CONFIGURATION MODAL ═══ -->
+  <div class="modal-overlay" id="gst-config-modal">
+    <div class="modal" style="max-width:650px;">
+      <button class="modal-close" onclick="closeGstConfigModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#e0f2fe;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#0284c7;font-size:22px;">settings_suggest</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Enterprise GST &amp; Tax Settings</div>
+          <div style="font-size:12px;color:var(--outline);">Manage legal GSTIN, state jurisdiction, tax mode, and invoice numbering</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Legal Store Name <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-name" placeholder="e.g. GroceryPro Supermart Private Limited" maxlength="120"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Store GSTIN (15 Digits) <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-gstin" placeholder="e.g. 29AABCU9603R1ZM" maxlength="15" style="text-transform:uppercase;font-family:monospace;"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Store Address</label>
+          <input class="form-input" id="gst-cfg-store-address" placeholder="e.g. 104 MG Road, Brigade Junction, Bengaluru" maxlength="255"/>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Jurisdiction State <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-state" placeholder="e.g. Karnataka" maxlength="50"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">2-Digit State Code <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-state-code" placeholder="e.g. 29" maxlength="2"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Tax Calculation Mode</label>
+            <select class="form-input form-select" id="gst-cfg-tax-mode">
+              <option value="inclusive">Inclusive (MRP Shelf Price includes GST)</option>
+              <option value="exclusive">Exclusive (GST added on top of Shelf Price)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Default GST Rate (%)</label>
+            <select class="form-input form-select" id="gst-cfg-default-rate">
+              <option value="0">0%</option>
+              <option value="5" selected>5%</option>
+              <option value="12">12%</option>
+              <option value="18">18%</option>
+              <option value="28">28%</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Invoice Prefix</label>
+            <input class="form-input" id="gst-cfg-invoice-prefix" placeholder="INV" maxlength="10"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Next Sequence #</label>
+            <input class="form-input" id="gst-cfg-next-number" type="number" min="1" placeholder="1"/>
+          </div>
+        </div>
+        <div id="gst-cfg-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
+          <span class="material-icons" style="font-size:16px;">error_outline</span>
+          <span id="gst-cfg-error-text"></span>
+        </div>
+        <button class="btn btn-primary btn-full btn-lg" id="gst-cfg-save-btn" onclick="saveGstConfig()">
+          <span class="material-icons">save</span> Update GST Configuration
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ VIEW INVOICE MODAL ═══ -->
+  <div class="modal-overlay" id="view-invoice-modal">
+    <div class="modal" style="max-width:760px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;">
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:38px;height:38px;border-radius:10px;background:#e8f5ec;display:flex;align-items:center;justify-content:center;color:var(--primary);">
+            <span class="material-icons" style="font-size:22px;">receipt_long</span>
+          </div>
+          <div>
+            <div class="modal-title" style="margin-bottom:2px;" id="inv-modal-title">Tax Invoice</div>
+            <div style="font-size:11px;color:var(--outline);" id="inv-modal-subtitle">Details &amp; HSN Breakdown</div>
+          </div>
+        </div>
+        <button class="modal-close" onclick="closeViewInvoiceModal()" style="position:static;"><span class="material-icons" style="font-size:18px;">close</span></button>
+      </div>
+      <div id="inv-modal-content" style="flex:1;overflow-y:auto;padding-right:4px;">
+        <!-- Populated dynamically -->
+      </div>
+      <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
+        <button class="btn btn-secondary btn-sm" onclick="closeViewInvoiceModal()">Close</button>
+        <button class="btn btn-primary btn-sm" id="inv-modal-print-btn" onclick="openPrintableInvoice()">
+          <span class="material-icons">print</span> Open / Print Official Tax Invoice
+        </button>
       </div>
     </div>
   </div>
@@ -1132,8 +1378,25 @@
       }
     }
 
+    const HSN_DEFAULTS = {
+      'Staples': { hsn: '1006', gst: 5 },
+      'Oils': { hsn: '1509', gst: 5 },
+      'Cleaning': { hsn: '3401', gst: 18 },
+      'Beverages': { hsn: '2202', gst: 18 },
+      'Dairy': { hsn: '0401', gst: 5 },
+      'Other': { hsn: '2106', gst: 12 }
+    };
+
     /* ── Add item ── */
-    function openAddModal() { document.getElementById('add-modal').classList.add('open'); }
+    function openAddModal() {
+      const cat = document.getElementById('new-item-cat').value;
+      const def = HSN_DEFAULTS[cat];
+      if (def) {
+        if (!document.getElementById('new-item-hsn').value) document.getElementById('new-item-hsn').value = def.hsn;
+        document.getElementById('new-item-gst').value = def.gst;
+      }
+      document.getElementById('add-modal').classList.add('open');
+    }
     function closeAddModal() { document.getElementById('add-modal').classList.remove('open'); }
 
     async function addItem() {
@@ -1143,6 +1406,8 @@
       const cat = document.getElementById('new-item-cat').value;
       const batch = document.getElementById('new-item-batch') ? document.getElementById('new-item-batch').value.trim() : '';
       const expiry = document.getElementById('new-item-expiry') ? document.getElementById('new-item-expiry').value.trim() : '';
+      const hsn = document.getElementById('new-item-hsn') ? document.getElementById('new-item-hsn').value.trim() : '';
+      const gstRate = document.getElementById('new-item-gst') ? parseFloat(document.getElementById('new-item-gst').value) : 5.0;
       const errBox = document.getElementById('add-error');
       const errText = document.getElementById('add-error-text');
       errBox.classList.add('hidden');
@@ -1157,7 +1422,16 @@
 
       const res = await fetch('/api/admin/add_item', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({item: name, qty, price, category: cat, batch_number: batch || null, expiry_date: expiry || null})
+        body: JSON.stringify({
+          item: name,
+          qty,
+          price,
+          category: cat,
+          batch_number: batch || null,
+          expiry_date: expiry || null,
+          hsn_code: hsn || null,
+          gst_rate: isNaN(gstRate) ? 5.0 : gstRate
+        })
       });
       const data = await res.json();
 
@@ -1172,6 +1446,8 @@
         document.getElementById('new-item-price').value = '';
         if (document.getElementById('new-item-batch')) document.getElementById('new-item-batch').value = '';
         if (document.getElementById('new-item-expiry')) document.getElementById('new-item-expiry').value = '';
+        if (document.getElementById('new-item-hsn')) document.getElementById('new-item-hsn').value = '1006';
+        if (document.getElementById('new-item-gst')) document.getElementById('new-item-gst').value = '5';
         await loadItems();
       } else {
         errText.textContent = data.message;
@@ -1191,6 +1467,8 @@
       if (catSelect) catSelect.value = item.category || 'General';
       if (document.getElementById('edit-item-batch')) document.getElementById('edit-item-batch').value = item.batch_number || '';
       if (document.getElementById('edit-item-expiry')) document.getElementById('edit-item-expiry').value = item.expiry_date || '';
+      if (document.getElementById('edit-item-hsn')) document.getElementById('edit-item-hsn').value = item.hsn_code || '';
+      if (document.getElementById('edit-item-gst')) document.getElementById('edit-item-gst').value = (item.gst_rate !== undefined && item.gst_rate !== null) ? item.gst_rate : 5;
       document.getElementById('edit-error').classList.add('hidden');
       document.getElementById('edit-modal').classList.add('open');
     }
@@ -1207,6 +1485,8 @@
       const category = document.getElementById('edit-item-cat').value;
       const batch = document.getElementById('edit-item-batch') ? document.getElementById('edit-item-batch').value.trim() : '';
       const expiry = document.getElementById('edit-item-expiry') ? document.getElementById('edit-item-expiry').value.trim() : '';
+      const hsn = document.getElementById('edit-item-hsn') ? document.getElementById('edit-item-hsn').value.trim() : '';
+      const gstRate = document.getElementById('edit-item-gst') ? parseFloat(document.getElementById('edit-item-gst').value) : 5.0;
       const errBox = document.getElementById('edit-error');
       const errText = document.getElementById('edit-error-text');
       errBox.classList.add('hidden');
@@ -1229,7 +1509,9 @@
             price: price,
             category: category,
             batch_number: batch || null,
-            expiry_date: expiry || null
+            expiry_date: expiry || null,
+            hsn_code: hsn || null,
+            gst_rate: isNaN(gstRate) ? 5.0 : gstRate
           })
         });
         const data = await res.json();
@@ -2042,6 +2324,324 @@
       }
     }
 
+    /* ── GST Configuration & Invoice Management ── */
+    let allInvoices = [];
+    let currentViewingInvoice = null;
+
+    async function loadGstConfig() {
+      try {
+        const res = await fetch('/api/admin/gst/config');
+        const data = await res.json();
+        if (data.success && data.config) {
+          const cfg = data.config;
+          const gstinEl = document.getElementById('gst-disp-gstin');
+          if (gstinEl) gstinEl.textContent = cfg.store_gstin || '—';
+          const nameEl = document.getElementById('gst-disp-name');
+          if (nameEl) nameEl.textContent = cfg.store_name || '—';
+          const jurisEl = document.getElementById('gst-disp-jurisdiction');
+          if (jurisEl) jurisEl.textContent = `${cfg.store_state || '—'} [${cfg.store_state_code || '—'}]`;
+          const modeEl = document.getElementById('gst-disp-mode');
+          if (modeEl) {
+            modeEl.textContent = cfg.tax_mode === 'inclusive' ? 'Inclusive (MRP)' : 'Exclusive (+Tax)';
+            modeEl.className = cfg.tax_mode === 'inclusive' ? 'badge badge-success' : 'badge badge-warning';
+          }
+
+          if (document.getElementById('gst-cfg-store-name')) document.getElementById('gst-cfg-store-name').value = cfg.store_name || '';
+          if (document.getElementById('gst-cfg-store-gstin')) document.getElementById('gst-cfg-store-gstin').value = cfg.store_gstin || '';
+          if (document.getElementById('gst-cfg-store-address')) document.getElementById('gst-cfg-store-address').value = cfg.store_address || '';
+          if (document.getElementById('gst-cfg-store-state')) document.getElementById('gst-cfg-store-state').value = cfg.store_state || '';
+          if (document.getElementById('gst-cfg-store-state-code')) document.getElementById('gst-cfg-store-state-code').value = cfg.store_state_code || '';
+          if (document.getElementById('gst-cfg-tax-mode')) document.getElementById('gst-cfg-tax-mode').value = cfg.tax_mode || 'inclusive';
+          if (document.getElementById('gst-cfg-default-rate')) document.getElementById('gst-cfg-default-rate').value = cfg.default_gst_rate !== undefined ? cfg.default_gst_rate : '5';
+          if (document.getElementById('gst-cfg-invoice-prefix')) document.getElementById('gst-cfg-invoice-prefix').value = cfg.invoice_prefix || 'INV';
+          if (document.getElementById('gst-cfg-next-number')) document.getElementById('gst-cfg-next-number').value = cfg.next_invoice_number || 1;
+        }
+      } catch (err) {
+        console.error('Failed to load GST config', err);
+      }
+    }
+
+    function openGstConfigModal() {
+      const errBox = document.getElementById('gst-cfg-error');
+      if (errBox) errBox.classList.add('hidden');
+      document.getElementById('gst-config-modal').classList.add('open');
+    }
+
+    function closeGstConfigModal() {
+      document.getElementById('gst-config-modal').classList.remove('open');
+    }
+
+    async function saveGstConfig() {
+      const storeName = document.getElementById('gst-cfg-store-name').value.trim();
+      const storeGstin = document.getElementById('gst-cfg-store-gstin').value.trim().toUpperCase();
+      const storeAddress = document.getElementById('gst-cfg-store-address').value.trim();
+      const storeState = document.getElementById('gst-cfg-store-state').value.trim();
+      const storeStateCode = document.getElementById('gst-cfg-store-state-code').value.trim();
+      const taxMode = document.getElementById('gst-cfg-tax-mode').value;
+      const defaultRate = parseFloat(document.getElementById('gst-cfg-default-rate').value) || 5.0;
+      const prefix = document.getElementById('gst-cfg-invoice-prefix').value.trim() || 'INV';
+      const nextNum = parseInt(document.getElementById('gst-cfg-next-number').value) || 1;
+
+      const errBox = document.getElementById('gst-cfg-error');
+      const errText = document.getElementById('gst-cfg-error-text');
+      errBox.classList.add('hidden');
+
+      if (!storeName) {
+        errText.textContent = 'Store legal name is required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!storeGstin) {
+        errText.textContent = 'Store GSTIN is required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (storeGstin.length !== 15) {
+        errText.textContent = 'GSTIN must be exactly 15 characters long.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!storeState || !storeStateCode) {
+        errText.textContent = 'Jurisdiction state and 2-digit code are required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('gst-cfg-save-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-icons" style="animation:spin 1s linear infinite">sync</span> Updating…';
+
+      try {
+        const res = await fetch('/api/admin/gst/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            store_name: storeName,
+            store_gstin: storeGstin,
+            store_address: storeAddress,
+            store_state: storeState,
+            store_state_code: storeStateCode,
+            tax_mode: taxMode,
+            default_gst_rate: defaultRate,
+            invoice_prefix: prefix,
+            next_invoice_number: nextNum
+          })
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">save</span> Update GST Configuration';
+
+        if (data.success) {
+          showToast(data.message || 'GST configuration saved successfully.', 'success');
+          closeGstConfigModal();
+          await Promise.all([loadGstConfig(), loadGstTaxReport(), loadInvoices()]);
+        } else {
+          errText.textContent = data.message || 'Failed to update GST config.';
+          errBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">save</span> Update GST Configuration';
+        errText.textContent = err.message || 'Network error updating GST config.';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    async function loadGstTaxReport() {
+      try {
+        const res = await fetch('/api/admin/gst/tax_report');
+        const data = await res.json();
+        if (data.success && data.summary) {
+          const s = data.summary;
+          const taxEl = document.getElementById('kpi-gst-taxable');
+          if (taxEl) taxEl.textContent = `₹${(s.total_taxable_value || 0).toFixed(2)}`;
+          const cgstEl = document.getElementById('kpi-gst-cgst');
+          if (cgstEl) cgstEl.textContent = `₹${(s.total_cgst || 0).toFixed(2)}`;
+          const sgstEl = document.getElementById('kpi-gst-sgst');
+          if (sgstEl) sgstEl.textContent = `₹${(s.total_sgst || 0).toFixed(2)}`;
+          const igstEl = document.getElementById('kpi-gst-igst');
+          if (igstEl) igstEl.textContent = `₹${(s.total_igst || 0).toFixed(2)}`;
+          const totalEl = document.getElementById('kpi-gst-total');
+          if (totalEl) totalEl.textContent = `₹${(s.total_tax_collected || 0).toFixed(2)}`;
+        }
+      } catch (err) {
+        console.error('Failed to load GST tax report', err);
+      }
+    }
+
+    async function loadInvoices() {
+      try {
+        const res = await fetch('/api/invoices');
+        const data = await res.json();
+        if (data.success && data.invoices) {
+          allInvoices = data.invoices;
+          filterInvoices();
+        }
+      } catch (err) {
+        console.error('Failed to load invoices', err);
+      }
+    }
+
+    function filterInvoices() {
+      const q = (document.getElementById('invoice-search') ? document.getElementById('invoice-search').value : '').trim().toLowerCase();
+      const typeFilter = document.getElementById('invoice-filter-type') ? document.getElementById('invoice-filter-type').value : '';
+
+      let list = allInvoices.slice();
+      if (typeFilter) {
+        list = list.filter(inv => inv.invoice_type === typeFilter);
+      }
+      if (q) {
+        list = list.filter(inv => 
+          (inv.invoice_number && inv.invoice_number.toLowerCase().includes(q)) ||
+          (inv.customer_gstin && inv.customer_gstin.toLowerCase().includes(q)) ||
+          (inv.customer_name && inv.customer_name.toLowerCase().includes(q))
+        );
+      }
+
+      const countEl = document.getElementById('kpi-invoice-count');
+      if (countEl) countEl.textContent = list.length;
+
+      const body = document.getElementById('invoices-body');
+      if (!body) return;
+
+      if (list.length === 0) {
+        body.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:32px;color:var(--outline);">No tax invoices match your criteria.</td></tr>`;
+        return;
+      }
+
+      body.innerHTML = list.map(inv => {
+        const isB2B = inv.invoice_type === 'B2B_TAX_INVOICE';
+        const typeBadge = isB2B
+          ? '<span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">B2B Tax Invoice</span>'
+          : '<span class="badge" style="background:#f1f5f9;color:#475569;">B2C Retail</span>';
+        const dateStr = inv.created_at ? new Date(inv.created_at).toLocaleString('en-IN', { dateStyle:'short', timeStyle:'short' }) : '—';
+        const recipient = isB2B
+          ? `<div><strong>${inv.customer_name || 'Business Client'}</strong><div style="font-family:monospace;font-size:10.5px;color:var(--outline);">${inv.customer_gstin || ''}</div></div>`
+          : `<div>${inv.customer_name || 'Consumer (B2C)'}</div>`;
+
+        return `<tr>
+          <td><strong style="font-family:monospace;color:var(--primary);">${inv.invoice_number}</strong></td>
+          <td style="font-size:11.5px;color:var(--outline);">${dateStr}</td>
+          <td>${recipient}</td>
+          <td>${typeBadge}</td>
+          <td style="font-weight:600;">₹${(inv.taxable_value || 0).toFixed(2)}</td>
+          <td style="color:#0284c7;">₹${(inv.cgst_amount || 0).toFixed(2)}</td>
+          <td style="color:#0284c7;">₹${(inv.sgst_amount || 0).toFixed(2)}</td>
+          <td style="color:#7c3aed;">₹${(inv.igst_amount || 0).toFixed(2)}</td>
+          <td style="font-weight:700;color:var(--on-surface);">₹${(inv.grand_total || 0).toFixed(2)}</td>
+          <td>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-secondary btn-sm" onclick="viewInvoiceModal('${inv.invoice_number}')" style="padding:4px 8px;font-size:11px;" title="View Invoice details & HSN table">
+                <span class="material-icons" style="font-size:14px;">visibility</span> View
+              </button>
+              <a href="/api/invoices/${encodeURIComponent(inv.invoice_number)}/html" target="_blank" class="btn btn-ghost btn-sm" style="padding:4px 8px;font-size:11px;color:var(--primary);" title="Open printable GST tax invoice">
+                <span class="material-icons" style="font-size:14px;">open_in_new</span> Print
+              </a>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function viewInvoiceModal(identifier) {
+      try {
+        const res = await fetch(`/api/invoices/${encodeURIComponent(identifier)}`);
+        const data = await res.json();
+        if (!data.success || !data.invoice) {
+          showToast(data.message || 'Invoice not found', 'error');
+          return;
+        }
+        currentViewingInvoice = data.invoice;
+        const inv = data.invoice;
+        document.getElementById('inv-modal-title').textContent = `${inv.invoice_type === 'B2B_TAX_INVOICE' ? 'B2B Tax Invoice' : 'B2C Retail Invoice'} · ${inv.invoice_number}`;
+        document.getElementById('inv-modal-subtitle').textContent = `Created: ${new Date(inv.created_at).toLocaleString('en-IN')}`;
+
+        const hsnRows = (inv.hsn_summary || []).map(h => `
+          <tr>
+            <td style="font-family:monospace;font-weight:600;">${h.hsn_code}</td>
+            <td style="text-align:right;">₹${(h.taxable_value || 0).toFixed(2)}</td>
+            <td style="text-align:center;">${h.gst_rate}%</td>
+            <td style="text-align:right;">₹${(h.cgst_amount || 0).toFixed(2)}</td>
+            <td style="text-align:right;">₹${(h.sgst_amount || 0).toFixed(2)}</td>
+            <td style="text-align:right;">₹${(h.igst_amount || 0).toFixed(2)}</td>
+            <td style="text-align:right;font-weight:700;">₹${(h.total_tax || 0).toFixed(2)}</td>
+          </tr>
+        `).join('');
+
+        const itemRows = (inv.line_items || []).map(li => `
+          <tr>
+            <td><strong>${li.name}</strong></td>
+            <td style="font-family:monospace;">${li.hsn_code || '—'}</td>
+            <td style="text-align:right;">${li.qty}</td>
+            <td style="text-align:right;">₹${(li.price || 0).toFixed(2)}</td>
+            <td style="text-align:right;">₹${(li.taxable_value || 0).toFixed(2)}</td>
+            <td style="text-align:center;">${li.gst_rate || 0}%</td>
+            <td style="text-align:right;font-weight:700;">₹${(li.total || 0).toFixed(2)}</td>
+          </tr>
+        `).join('');
+
+        document.getElementById('inv-modal-content').innerHTML = `
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:14px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:12px;">
+              <div>
+                <div style="color:var(--outline);font-size:11px;text-transform:uppercase;font-weight:700;">Supplier Details</div>
+                <div style="font-weight:700;font-size:13px;margin-top:2px;">GroceryPro Retail</div>
+                <div style="color:var(--outline);">GSTIN: <span style="font-family:monospace;font-weight:700;color:var(--primary);">${inv.store_gstin || '—'}</span></div>
+                <div style="color:var(--outline);">State: Karnataka (Code: 29)</div>
+              </div>
+              <div>
+                <div style="color:var(--outline);font-size:11px;text-transform:uppercase;font-weight:700;">Recipient / Buyer Details</div>
+                <div style="font-weight:700;font-size:13px;margin-top:2px;">${inv.customer_name || 'Walk-in Retail Customer'}</div>
+                <div style="color:var(--outline);">GSTIN: <span style="font-family:monospace;font-weight:700;color:#0284c7;">${inv.customer_gstin || 'Unregistered / B2C'}</span></div>
+                <div style="color:var(--outline);">Place of Supply: <strong>${inv.place_of_supply || 'Karnataka (29)'}</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Line Items &amp; Taxable Values</div>
+          <table class="data-table" style="font-size:11.5px;margin-bottom:14px;">
+            <thead>
+              <tr><th>Item</th><th>HSN</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Price</th><th style="text-align:right;">Taxable</th><th style="text-align:center;">GST Rate</th><th style="text-align:right;">Total</th></tr>
+            </thead>
+            <tbody>${itemRows}</tbody>
+          </table>
+
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">HSN Tax Breakdown Summary</div>
+          <table class="data-table" style="font-size:11px;margin-bottom:14px;">
+            <thead>
+              <tr><th>HSN Code</th><th style="text-align:right;">Taxable Value</th><th style="text-align:center;">Rate</th><th style="text-align:right;">CGST</th><th style="text-align:right;">SGST</th><th style="text-align:right;">IGST</th><th style="text-align:right;">Total Tax</th></tr>
+            </thead>
+            <tbody>${hsnRows}</tbody>
+          </table>
+
+          <div style="background:#f1f5f9;border-radius:10px;padding:12px;display:flex;justify-content:space-between;align-items:center;font-size:13px;">
+            <div>
+              <span>Taxable Value: <strong>₹${(inv.taxable_value || 0).toFixed(2)}</strong></span>
+              <span style="margin-left:14px;">Total Tax: <strong>₹${(inv.total_tax || 0).toFixed(2)}</strong></span>
+            </div>
+            <div>
+              <span style="font-size:15px;font-weight:800;color:var(--primary);">Invoice Grand Total: ₹${(inv.grand_total || 0).toFixed(2)}</span>
+            </div>
+          </div>
+        `;
+
+        document.getElementById('view-invoice-modal').classList.add('open');
+      } catch (err) {
+        showToast(err.message || 'Error opening invoice', 'error');
+      }
+    }
+
+    function closeViewInvoiceModal() {
+      document.getElementById('view-invoice-modal').classList.remove('open');
+      currentViewingInvoice = null;
+    }
+
+    function openPrintableInvoice() {
+      if (currentViewingInvoice && currentViewingInvoice.invoice_number) {
+        window.open(`/api/invoices/${encodeURIComponent(currentViewingInvoice.invoice_number)}/html`, '_blank');
+      }
+    }
+
     /* ── Init ── */
     loadItems();
     loadDashboard();
@@ -2049,6 +2649,9 @@
     loadPurchaseOrders();
     loadStockHistory();
     loadBatches();
+    loadGstConfig();
+    loadGstTaxReport();
+    loadInvoices();
   </script>
 
   <style>

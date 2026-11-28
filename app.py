@@ -3,7 +3,7 @@ import sys
 import uuid
 from datetime import timedelta
 from functools import wraps
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for, render_template_string
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
@@ -25,7 +25,8 @@ from database import (
     get_low_stock_alerts, quick_restock_product,
     get_expiry_alerts, write_off_expired_stock, markdown_product_price,
     create_product_batch, get_product_batches, get_product_batch_by_id,
-    adjust_product_batch, recall_product_batch, write_off_product_batch
+    adjust_product_batch, recall_product_batch, write_off_product_batch,
+    get_gst_config, update_gst_config, get_invoices, get_invoice_by_id_or_number, get_gst_tax_report
 )
 
 app = Flask(
@@ -189,6 +190,13 @@ def api_checkout():
     data = request.json or {}
     payment_method = data.get("payment_method", "Cash")
     tender_amount = data.get("tender_amount", 0.0)
+    customer_gstin = data.get("customer_gstin")
+    customer_address = data.get("customer_address")
+    customer_state = data.get("customer_state")
+    customer_state_code = data.get("customer_state_code")
+    company_name = data.get("company_name")
+    if data.get("customer_name"):
+        cust_name = data.get("customer_name")
 
     result = atomic_checkout(
         session_id=sid,
@@ -196,7 +204,12 @@ def api_checkout():
         tender_amount=tender_amount,
         customer_id=cust_id,
         customer_name=cust_name,
-        customer_email=cust_email
+        customer_email=cust_email,
+        customer_gstin=customer_gstin,
+        customer_address=customer_address,
+        customer_state=customer_state,
+        customer_state_code=customer_state_code,
+        company_name=company_name
     )
     status_code = result.pop("status", 200 if result.get("success") else 400)
     return jsonify(result), status_code
@@ -322,11 +335,13 @@ def api_admin_add_item():
     # This older endpoint historically acted as an add-or-update shortcut.
     # Keep that contract; the strict /product/create endpoint rejects duplicates.
     if get_product(item):
-        updated = update_product(item, price=price, stock=qty, category=category)
+        updated = update_product(item, price=price, stock=qty, category=category,
+                                 hsn_code=data.get("hsn_code"), gst_rate=data.get("gst_rate"))
         return jsonify(updated), (200 if updated.get("success") else 400)
     result = create_product(item, price, qty, category, data.get("sku"), data.get("barcode"),
                             data.get("purchase_cost", 0), data.get("min_stock", 3),
-                            data.get("expiry_date"), data.get("image_url"), data.get("batch_number"))
+                            data.get("expiry_date"), data.get("image_url"), data.get("batch_number"),
+                            hsn_code=data.get("hsn_code"), gst_rate=data.get("gst_rate"))
     return jsonify(result), (200 if result.get("success") else 400)
 
 
@@ -341,7 +356,8 @@ def api_admin_product_create():
     category = data.get("category", "General")
     result = create_product(name, price, stock, category, data.get("sku"), data.get("barcode"),
                             data.get("purchase_cost", 0), data.get("min_stock", 3),
-                            data.get("expiry_date"), data.get("image_url"), data.get("batch_number"))
+                            data.get("expiry_date"), data.get("image_url"), data.get("batch_number"),
+                            hsn_code=data.get("hsn_code"), gst_rate=data.get("gst_rate"))
     status_code = 201 if result.get("success") else 400
     return jsonify(result), status_code
 
@@ -369,7 +385,8 @@ def api_admin_product_update(item_name=None):
         category=category,
         sku=data.get("sku"), barcode=data.get("barcode"), purchase_cost=data.get("purchase_cost"),
         min_stock=data.get("min_stock"), expiry_date=data.get("expiry_date"),
-        batch_number=data.get("batch_number"), image_url=data.get("image_url")
+        batch_number=data.get("batch_number"), image_url=data.get("image_url"),
+        hsn_code=data.get("hsn_code"), gst_rate=data.get("gst_rate")
     )
     status_code = 200 if result.get("success") else (404 if "not found" in result.get("message", "").lower() else 400)
     return jsonify(result), status_code
@@ -573,6 +590,301 @@ def api_admin_batch_write_off(batch_id):
     result = write_off_product_batch(batch_id, qty=qty, reason=reason, reference=reference)
     status_code = 200 if result.get("success") else 400
     return jsonify(result), status_code
+
+
+# ── GST Configuration & Invoices API ────────────────────────────────
+INVOICE_HTML_TEMPLATE = """<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Tax Invoice - {{ inv.invoice_number }}</title>
+  <style>
+    @page { size: A4 portrait; margin: 15mm; }
+    body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: #1e293b; margin: 0; padding: 20px; background: #f8fafc; font-size: 13px; line-height: 1.4; }
+    .invoice-card { max-width: 800px; margin: 0 auto; background: #fff; padding: 32px; border-radius: 8px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1), 0 2px 4px -2px rgba(0,0,0,0.1); }
+    .header-table { width: 100%; border-collapse: collapse; margin-bottom: 24px; }
+    .header-table td { vertical-align: top; }
+    .store-name { font-size: 22px; font-weight: 800; color: #0f172a; margin-bottom: 4px; }
+    .invoice-badge { display: inline-block; padding: 4px 10px; border-radius: 4px; font-weight: 700; font-size: 12px; letter-spacing: 0.5px; background: #e0f2fe; color: #0369a1; text-transform: uppercase; margin-bottom: 8px; }
+    .meta-box { background: #f1f5f9; padding: 12px 16px; border-radius: 6px; font-size: 12px; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; margin-bottom: 24px; padding-bottom: 16px; border-bottom: 1px solid #e2e8f0; }
+    .section-title { font-size: 11px; font-weight: 700; text-transform: uppercase; color: #64748b; letter-spacing: 0.5px; margin-bottom: 6px; }
+    .data-table { width: 100%; border-collapse: collapse; margin-bottom: 20px; font-size: 12px; }
+    .data-table th { background: #f8fafc; border: 1px solid #cbd5e1; padding: 8px 10px; text-align: left; font-weight: 700; color: #334155; }
+    .data-table td { border: 1px solid #e2e8f0; padding: 8px 10px; }
+    .data-table th.num, .data-table td.num { text-align: right; }
+    .totals-area { display: flex; justify-content: flex-end; margin-bottom: 24px; }
+    .totals-table { width: 340px; border-collapse: collapse; font-size: 13px; }
+    .totals-table td { padding: 6px 10px; }
+    .totals-table td.label { color: #64748b; }
+    .totals-table td.val { text-align: right; font-weight: 600; }
+    .grand-row td { border-top: 2px solid #0f172a; border-bottom: 2px solid #0f172a; font-size: 15px; font-weight: 800; color: #0f172a; padding: 8px 10px; }
+    .print-btn { display: inline-flex; align-items: center; gap: 6px; background: #0284c7; color: white; border: none; padding: 8px 16px; border-radius: 6px; font-weight: 600; cursor: pointer; text-decoration: none; }
+    @media print {
+      body { background: white; padding: 0; }
+      .invoice-card { box-shadow: none; padding: 0; max-width: 100%; }
+      .no-print { display: none !important; }
+    }
+  </style>
+</head>
+<body>
+  <div class="no-print" style="max-width:800px;margin:0 auto 12px;display:flex;justify-content:space-between;align-items:center;">
+    <button class="print-btn" onclick="window.print()">
+      🖨️ Print / Save as PDF
+    </button>
+    <span style="color:#64748b;font-size:12px;">Official GST Tax Invoice (GST Compliant)</span>
+  </div>
+
+  <div class="invoice-card">
+    <table class="header-table">
+      <tr>
+        <td>
+          <div class="invoice-badge">{{ inv.invoice_type.replace('_', ' ') }}</div>
+          <div class="store-name">{{ inv.store_name }}</div>
+          <div style="color:#475569;margin-bottom:4px;">{{ inv.store_address }}</div>
+          <div style="font-size:12px;"><strong>GSTIN:</strong> {{ inv.store_gstin }} | <strong>State:</strong> {{ inv.store_state }} ({{ inv.store_state_code }})</div>
+          {% if inv.store_phone %}<div style="font-size:12px;"><strong>Phone:</strong> {{ inv.store_phone }}</div>{% endif %}
+        </td>
+        <td style="width:280px;text-align:right;">
+          <div class="meta-box" style="text-align:left;">
+            <div><strong>Invoice No:</strong> {{ inv.invoice_number }}</div>
+            <div><strong>Date &amp; Time:</strong> {{ inv.invoice_date }}</div>
+            <div><strong>Place of Supply:</strong> {{ inv.place_of_supply }}</div>
+            <div><strong>Payment Mode:</strong> {{ inv.payment_method }}</div>
+          </div>
+        </td>
+      </tr>
+    </table>
+
+    <div class="grid-2">
+      <div>
+        <div class="section-title">Billed To (Recipient / Customer)</div>
+        <div style="font-weight:700;font-size:14px;color:#0f172a;">{{ inv.customer_name }}</div>
+        {% if inv.customer_address %}<div>{{ inv.customer_address }}</div>{% endif %}
+        {% if inv.customer_gstin %}
+          <div style="margin-top:4px;"><strong>Customer GSTIN:</strong> <span style="font-family:monospace;font-weight:700;">{{ inv.customer_gstin }}</span></div>
+        {% else %}
+          <div style="color:#64748b;font-size:11px;margin-top:2px;">Unregistered End Consumer (B2C)</div>
+        {% endif %}
+        <div><strong>State / Code:</strong> {{ inv.customer_state }} ({{ inv.customer_state_code }})</div>
+      </div>
+      <div>
+        <div class="section-title">Tax &amp; Supply Details</div>
+        <div><strong>Place of Supply:</strong> {{ inv.place_of_supply }}</div>
+        <div><strong>Supply Category:</strong> {{ 'Inter-State Supply (IGST)' if inv.total_igst > 0 else 'Intra-State Supply (CGST + SGST)' }}</div>
+        <div><strong>Reverse Charge Applicable:</strong> No</div>
+      </div>
+    </div>
+
+    <!-- Line items table -->
+    <table class="data-table">
+      <thead>
+        <tr>
+          <th style="width:24px;">#</th>
+          <th>Item Description</th>
+          <th style="width:60px;">HSN</th>
+          <th class="num" style="width:40px;">Qty</th>
+          <th class="num" style="width:65px;">Rate (₹)</th>
+          <th class="num" style="width:75px;">Taxable (₹)</th>
+          <th class="num" style="width:50px;">GST %</th>
+          {% if inv.total_igst > 0 %}
+            <th class="num" style="width:70px;">IGST (₹)</th>
+          {% else %}
+            <th class="num" style="width:65px;">CGST (₹)</th>
+            <th class="num" style="width:65px;">SGST (₹)</th>
+          {% endif %}
+          <th class="num" style="width:80px;">Total (₹)</th>
+        </tr>
+      </thead>
+      <tbody>
+        {% for it in inv.line_items %}
+        <tr>
+          <td>{{ loop.index }}</td>
+          <td><strong>{{ it.name.capitalize() }}</strong></td>
+          <td>{{ it.hsn_code }}</td>
+          <td class="num">{{ it.qty }}</td>
+          <td class="num">{{ "%.2f"|format(it.price) }}</td>
+          <td class="num">{{ "%.2f"|format(it.taxable_value) }}</td>
+          <td class="num">{{ "%.1f"|format(it.gst_rate) }}%</td>
+          {% if inv.total_igst > 0 %}
+            <td class="num">{{ "%.2f"|format(it.igst_amount) }}</td>
+          {% else %}
+            <td class="num">{{ "%.2f"|format(it.cgst_amount) }}</td>
+            <td class="num">{{ "%.2f"|format(it.sgst_amount) }}</td>
+          {% endif %}
+          <td class="num"><strong>{{ "%.2f"|format(it.total) }}</strong></td>
+        </tr>
+        {% endfor %}
+      </tbody>
+    </table>
+
+    <!-- HSN Tax Breakdown Table -->
+    <div style="margin-bottom:16px;">
+      <div class="section-title">GST Tax Summary (HSN / SAC Breakdown)</div>
+      <table class="data-table" style="font-size:11px;">
+        <thead>
+          <tr>
+            <th>HSN / SAC</th>
+            <th class="num">Taxable Value</th>
+            {% if inv.total_igst > 0 %}
+              <th class="num">IGST Rate</th>
+              <th class="num">IGST Amount</th>
+            {% else %}
+              <th class="num">CGST Rate</th>
+              <th class="num">CGST Amount</th>
+              <th class="num">SGST Rate</th>
+              <th class="num">SGST Amount</th>
+            {% endif %}
+            <th class="num">Total Tax Amount</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for h in inv.tax_summary %}
+          <tr>
+            <td><strong>{{ h.hsn_code }}</strong></td>
+            <td class="num">₹{{ "%.2f"|format(h.taxable_value) }}</td>
+            {% if inv.total_igst > 0 %}
+              <td class="num">{{ "%.1f"|format(h.gst_rate) }}%</td>
+              <td class="num">₹{{ "%.2f"|format(h.igst_amount) }}</td>
+            {% else %}
+              <td class="num">{{ "%.1f"|format(h.cgst_rate) }}%</td>
+              <td class="num">₹{{ "%.2f"|format(h.cgst_amount) }}</td>
+              <td class="num">{{ "%.1f"|format(h.sgst_rate) }}%</td>
+              <td class="num">₹{{ "%.2f"|format(h.sgst_amount) }}</td>
+            {% endif %}
+            <td class="num"><strong>₹{{ "%.2f"|format(h.total_tax) }}</strong></td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+
+    <!-- Totals and Signatory -->
+    <div style="display:flex;justify-content:space-between;align-items:flex-end;">
+      <div style="font-size:11px;color:#64748b;max-width:380px;">
+        <div><strong>Terms &amp; Conditions:</strong></div>
+        <div>1. Goods returnable within 14 days with original tax invoice.</div>
+        <div>2. Certified that all particulars given above are true and correct.</div>
+        <div style="margin-top:28px;border-top:1px dashed #cbd5e1;padding-top:4px;display:inline-block;width:180px;text-align:center;">
+          Authorised Signatory
+        </div>
+      </div>
+      <div class="totals-area" style="margin-bottom:0;">
+        <table class="totals-table">
+          <tr>
+            <td class="label">Total Taxable Value:</td>
+            <td class="val">₹{{ "%.2f"|format(inv.total_taxable_amount) }}</td>
+          </tr>
+          {% if inv.total_igst > 0 %}
+          <tr>
+            <td class="label">Integrated Tax (IGST):</td>
+            <td class="val">₹{{ "%.2f"|format(inv.total_igst) }}</td>
+          </tr>
+          {% else %}
+          <tr>
+            <td class="label">Central Tax (CGST):</td>
+            <td class="val">₹{{ "%.2f"|format(inv.total_cgst) }}</td>
+          </tr>
+          <tr>
+            <td class="label">State Tax (SGST):</td>
+            <td class="val">₹{{ "%.2f"|format(inv.total_sgst) }}</td>
+          </tr>
+          {% endif %}
+          <tr>
+            <td class="label">Total Tax:</td>
+            <td class="val">₹{{ "%.2f"|format(inv.total_tax) }}</td>
+          </tr>
+          <tr class="grand-row">
+            <td>Grand Total (₹):</td>
+            <td style="text-align:right;">₹{{ "%.2f"|format(inv.grand_total) }}</td>
+          </tr>
+          {% if inv.payment_method == 'Cash' and inv.tender_amount > 0 %}
+          <tr>
+            <td class="label">Cash Tendered:</td>
+            <td class="val">₹{{ "%.2f"|format(inv.tender_amount) }}</td>
+          </tr>
+          <tr>
+            <td class="label">Change Returned:</td>
+            <td class="val" style="color:#16a34a;">₹{{ "%.2f"|format(inv.change_due) }}</td>
+          </tr>
+          {% endif %}
+        </table>
+      </div>
+    </div>
+  </div>
+</body>
+</html>
+"""
+
+@app.route("/api/admin/gst/config", methods=["GET", "POST"])
+@cashier_required
+def api_admin_gst_config():
+    """Retrieve or update store GST configuration."""
+    if request.method == "GET":
+        return jsonify({"success": True, "config": get_gst_config()})
+
+    # POST requires Admin access
+    if not session.get("admin"):
+        return jsonify({"success": False, "message": "Admin privileges required."}), 403
+
+    data = request.json or {}
+    res = update_gst_config(data)
+    status_code = 200 if res.get("success") else 400
+    return jsonify(res), status_code
+
+
+@app.route("/api/invoices", methods=["GET"])
+@cashier_required
+def api_invoices_list():
+    """List issued tax invoices with search and type filters."""
+    limit = request.args.get("limit", 50)
+    inv_type = request.args.get("type")
+    search = request.args.get("search")
+    start_date = request.args.get("start_date")
+    end_date = request.args.get("end_date")
+    invoices = get_invoices(limit=limit, invoice_type=inv_type, search=search,
+                            start_date=start_date, end_date=end_date)
+    return jsonify({"success": True, "invoices": invoices, "total": len(invoices)})
+
+
+@app.route("/api/invoices/<identifier>", methods=["GET"])
+def api_invoice_detail(identifier):
+    """Retrieve detailed invoice record."""
+    inv = get_invoice_by_id_or_number(identifier)
+    if not inv:
+        return jsonify({"success": False, "message": "Invoice not found."}), 404
+
+    is_staff = session.get("admin") or session.get("cashier")
+    curr_cust_id = session.get("customer_id")
+    if not is_staff and (not curr_cust_id or inv.get("customer_id") != curr_cust_id):
+        return jsonify({"success": False, "message": "Access denied."}), 403
+
+    return jsonify({"success": True, "invoice": inv})
+
+
+@app.route("/api/invoices/<identifier>/html", methods=["GET"])
+def api_invoice_html(identifier):
+    """Render an official, print-ready GST Tax Invoice document."""
+    inv = get_invoice_by_id_or_number(identifier)
+    if not inv:
+        return "Invoice not found", 404
+
+    is_staff = session.get("admin") or session.get("cashier")
+    curr_cust_id = session.get("customer_id")
+    if not is_staff and (not curr_cust_id or inv.get("customer_id") != curr_cust_id):
+        return "Access denied", 403
+
+    return render_template_string(INVOICE_HTML_TEMPLATE, inv=inv)
+
+
+@app.route("/api/admin/gst/tax_report", methods=["GET"])
+@admin_required
+def api_admin_gst_tax_report():
+    """Generate GSTR-1 tax summary report."""
+    start_date = request.args.get("start_date")
+    end_date = request.args.get("end_date")
+    report = get_gst_tax_report(start_date=start_date, end_date=end_date)
+    return jsonify(report)
 
 
 # ── Customer Auth API ────────────────────────────────────────────────

@@ -1299,6 +1299,33 @@
           </div>
         </div>
 
+        <!-- B2B TAX INVOICE DRAWER (OPTIONAL) -->
+        <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px 12px;margin-bottom:12px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;cursor:pointer;" onclick="toggleB2BFields()">
+            <div style="display:flex;align-items:center;gap:6px;font-size:11px;font-weight:700;color:#0f172a;">
+              <span class="material-icons" style="font-size:16px;color:var(--primary);">receipt_long</span>
+              <span>B2B Tax Invoice (Optional GSTIN)</span>
+            </div>
+            <span class="material-icons" id="b2b-toggle-icon" style="font-size:18px;color:#64748b;">expand_more</span>
+          </div>
+          <div id="b2b-fields-drawer" style="display:none;margin-top:10px;flex-direction:column;gap:8px;">
+            <div>
+              <label style="font-size:10px;font-weight:700;color:#475569;display:block;margin-bottom:3px;">Customer GSTIN (15 Digits)</label>
+              <input type="text" id="customer-gstin" class="form-input" placeholder="e.g. 29ABCDE1234F1Z5" maxlength="15" style="text-transform:uppercase;font-family:monospace;font-size:11.5px;padding:6px 8px;width:100%;border:1px solid #cbd5e1;border-radius:6px;"/>
+            </div>
+            <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;">
+              <div>
+                <label style="font-size:10px;font-weight:700;color:#475569;display:block;margin-bottom:3px;">Company / Trade Name</label>
+                <input type="text" id="customer-company" class="form-input" placeholder="e.g. Acme Supermart Ltd" style="font-size:11px;padding:6px 8px;width:100%;border:1px solid #cbd5e1;border-radius:6px;"/>
+              </div>
+              <div>
+                <label style="font-size:10px;font-weight:700;color:#475569;display:block;margin-bottom:3px;">State Code</label>
+                <input type="text" id="customer-state-code" class="form-input" placeholder="e.g. 29" maxlength="2" style="font-size:11px;padding:6px 8px;width:100%;border:1px solid #cbd5e1;border-radius:6px;"/>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <button class="charge-btn" id="charge-btn" onclick="finalizeCheckout()" disabled>
           <span class="material-icons" id="charge-btn-icon">payments</span>
           <span id="charge-btn-label">Charge Cash &amp; Print Receipt (F4)</span>
@@ -1345,6 +1372,9 @@
         <button class="btn-download" onclick="downloadReceiptTXT()" style="width:100%;" title="Download text slip">
           <span class="material-icons" style="font-size:16px;color:var(--outline);">receipt</span>
           Download Plain Text (.txt)
+        </button>
+        <button class="btn btn-secondary btn-full" id="btn-open-gst-invoice" onclick="openFullGstTaxInvoice()" style="gap:6px;font-size:12px;padding:8px;">
+          <span class="material-icons" style="font-size:16px;color:var(--primary);">open_in_new</span> Open Official GST Tax Invoice
         </button>
         <button class="btn btn-full" onclick="nextCustomer()" style="background:#0b1c30;color:white;font-size:13px;font-weight:700;padding:10px;border-radius:10px;border:none;cursor:pointer;">
           <span class="material-icons" style="font-size:16px;vertical-align:middle;">arrow_forward</span> Next Customer / New Sale
@@ -1990,6 +2020,28 @@
       }
     }
 
+    function toggleB2BFields() {
+      const drawer = document.getElementById('b2b-fields-drawer');
+      const icon = document.getElementById('b2b-toggle-icon');
+      if (drawer.style.display === 'none' || !drawer.style.display) {
+        drawer.style.display = 'flex';
+        if (icon) icon.textContent = 'expand_less';
+      } else {
+        drawer.style.display = 'none';
+        if (icon) icon.textContent = 'expand_more';
+      }
+    }
+
+    function openFullGstTaxInvoice() {
+      if (currentReceiptData && currentReceiptData.invoiceNumber) {
+        window.open(`/api/invoices/${encodeURIComponent(currentReceiptData.invoiceNumber)}/html`, '_blank');
+      } else if (currentReceiptData && currentReceiptData.receiptId) {
+        window.open(`/api/invoices/${encodeURIComponent(currentReceiptData.receiptId)}/html`, '_blank');
+      } else {
+        showToast('No tax invoice available for this receipt', 'error');
+      }
+    }
+
     // Finalize Checkout
     async function finalizeCheckout() {
       const tenderVal = parseFloat(document.getElementById('tender-amt').value) || 0;
@@ -1999,13 +2051,20 @@
         return;
       }
 
+      const customerGstin = (document.getElementById('customer-gstin') ? document.getElementById('customer-gstin').value : '').trim().toUpperCase();
+      const customerCompany = (document.getElementById('customer-company') ? document.getElementById('customer-company').value : '').trim();
+      const customerStateCode = (document.getElementById('customer-state-code') ? document.getElementById('customer-state-code').value : '').trim();
+
       try {
         const res = await fetch('/api/checkout', {
           method: 'POST',
           headers: {'Content-Type': 'application/json'},
           body: JSON.stringify({
             payment_method: currentPaymentMethod,
-            tender_amount: currentPaymentMethod === 'Cash' ? (tenderVal || currentGrandTotal) : currentGrandTotal
+            tender_amount: currentPaymentMethod === 'Cash' ? (tenderVal || currentGrandTotal) : currentGrandTotal,
+            customer_gstin: customerGstin || null,
+            company_name: customerCompany || null,
+            customer_state_code: customerStateCode || null
           })
         });
         const data = await res.json();
@@ -2018,7 +2077,8 @@
             data.final_due,
             data.payment_method || currentPaymentMethod,
             data.tender_amount || currentGrandTotal,
-            data.change_due || 0
+            data.change_due || 0,
+            data
           );
           await loadCart();
           document.getElementById('tender-amt').value = '';
@@ -2046,12 +2106,12 @@
       }
     }
 
-    function showReceipt(items, subtotal, tax, grand, paymentMethod='Cash', tenderAmount=0, changeDue=0) {
+    function showReceipt(items, subtotal, tax, grand, paymentMethod='Cash', tenderAmount=0, changeDue=0, fullData=null) {
       const now = new Date();
-      const receiptId = 'POS4-' + now.getFullYear() +
+      const receiptId = (fullData && fullData.invoice_number) ? fullData.invoice_number : ('POS4-' + now.getFullYear() +
         String(now.getMonth() + 1).padStart(2, '0') +
         String(now.getDate()).padStart(2, '0') + '-' +
-        Math.floor(1000 + Math.random() * 9000);
+        Math.floor(1000 + Math.random() * 9000));
       
       const dateStr = now.toLocaleDateString('en-IN', {
         year: 'numeric', month: 'short', day: 'numeric',
@@ -2060,6 +2120,18 @@
 
       currentReceiptData = {
         receiptId,
+        invoiceNumber: fullData && fullData.invoice_number ? fullData.invoice_number : null,
+        invoiceType: fullData && fullData.invoice_type ? fullData.invoice_type : 'B2C_RETAIL_INVOICE',
+        storeGstin: fullData && fullData.store_gstin ? fullData.store_gstin : '29AABCU9603R1ZM',
+        customerGstin: fullData && fullData.customer_gstin ? fullData.customer_gstin : null,
+        customerName: fullData && fullData.customer_name ? fullData.customer_name : null,
+        placeOfSupply: fullData && fullData.place_of_supply ? fullData.place_of_supply : 'Karnataka (29)',
+        taxableValue: fullData && fullData.taxable_value !== undefined ? fullData.taxable_value : subtotal,
+        cgstAmount: fullData && fullData.cgst_amount !== undefined ? fullData.cgst_amount : (tax / 2),
+        sgstAmount: fullData && fullData.sgst_amount !== undefined ? fullData.sgst_amount : (tax / 2),
+        igstAmount: fullData && fullData.igst_amount !== undefined ? fullData.igst_amount : 0,
+        isInterState: fullData && fullData.is_inter_state ? true : false,
+        hsnTaxSummary: fullData && fullData.hsn_tax_summary ? fullData.hsn_tax_summary : [],
         dateStr,
         items,
         subtotal,
@@ -2070,7 +2142,7 @@
         changeDue,
         cardAuth: currentCardAuthCode || 'AUTH-88219',
         cardLast4: (document.getElementById('card-last4') ? document.getElementById('card-last4').value : '4242') || '4242',
-        storeName: 'GroceryPro Store',
+        storeName: 'GroceryPro Supermart Pvt Ltd',
         storeBranch: 'Downtown Flagship · Lane 04',
         lane: 'Lane 04 (Cashier Terminal)',
         cashier: 'Employee #4821 (Morning Shift)'
@@ -2082,20 +2154,31 @@
 
     function renderReceiptSlip(d) {
       const container = document.getElementById('receipt-slip-container');
+      const isB2B = d.invoiceType === 'B2B_TAX_INVOICE' || Boolean(d.customerGstin);
+
       container.innerHTML = `
         <div class="receipt-slip-header">
           <div class="receipt-slip-title">${d.storeName}</div>
           <div class="receipt-slip-meta">${d.storeBranch}</div>
-          <div class="receipt-slip-meta">Tel: +91 1800-GROCERY · Tax Invoice</div>
+          <div class="receipt-slip-meta" style="font-family:monospace;font-weight:700;color:#006d30;">GSTIN: ${d.storeGstin || '29AABCU9603R1ZM'}</div>
+          <div class="receipt-slip-meta">${isB2B ? 'TAX INVOICE (B2B)' : 'TAX INVOICE (RETAIL B2C)'}</div>
           <div style="font-size:10px;color:var(--outline);margin-top:4px;">
-            Receipt: <strong>${d.receiptId}</strong> · ${d.dateStr}
+            Invoice: <strong>${d.invoiceNumber || d.receiptId}</strong> · ${d.dateStr}
           </div>
+          ${isB2B ? `
+            <div style="background:#f1f5f9;border-radius:6px;padding:6px 8px;margin-top:6px;font-size:10.5px;text-align:left;">
+              <div style="font-weight:700;color:#0f172a;">Recipient Details (B2B):</div>
+              <div>${d.customerName || 'Business Client'}</div>
+              <div>GSTIN: <span style="font-family:monospace;font-weight:700;color:#0284c7;">${d.customerGstin}</span></div>
+              <div>Place of Supply: <strong>${d.placeOfSupply}</strong></div>
+            </div>
+          ` : ''}
         </div>
 
         <table class="receipt-table">
           <thead>
             <tr>
-              <th>Item</th>
+              <th>Item / HSN</th>
               <th class="r-right" style="width:40px;">Qty</th>
               <th class="r-right" style="width:70px;">Price</th>
               <th class="r-right" style="width:75px;">Total</th>
@@ -2106,7 +2189,7 @@
               <tr>
                 <td>
                   <div style="font-weight:600;font-size:12px;">${capitalize(item.name)}</div>
-                  <div style="font-size:10.5px;color:#57606a;">SKU: GP-${item.name.substring(0,3).toUpperCase()}</div>
+                  <div style="font-size:10px;color:#57606a;font-family:monospace;">HSN: ${item.hsn_code || '1006'} · GST: ${item.gst_rate || 5}%</div>
                 </td>
                 <td class="r-right">${item.qty}</td>
                 <td class="r-right">₹${item.price.toFixed(2)}</td>
@@ -2118,11 +2201,26 @@
 
         <div class="receipt-summary">
           <div class="receipt-summary-row">
-            <span>Subtotal</span>
-            <strong>₹${d.subtotal.toFixed(2)}</strong>
+            <span>Taxable Turnover</span>
+            <strong>₹${(d.taxableValue !== undefined ? d.taxableValue : d.subtotal).toFixed(2)}</strong>
           </div>
-          <div class="receipt-summary-row">
-            <span>GST</span>
+          ${d.isInterState ? `
+            <div class="receipt-summary-row" style="color:#7c3aed;">
+              <span>IGST (Inter-State)</span>
+              <strong>₹${(d.igstAmount || d.tax).toFixed(2)}</strong>
+            </div>
+          ` : `
+            <div class="receipt-summary-row" style="color:#0284c7;">
+              <span>CGST (Central)</span>
+              <strong>₹${(d.cgstAmount !== undefined ? d.cgstAmount : (d.tax / 2)).toFixed(2)}</strong>
+            </div>
+            <div class="receipt-summary-row" style="color:#0284c7;">
+              <span>SGST (State)</span>
+              <strong>₹${(d.sgstAmount !== undefined ? d.sgstAmount : (d.tax / 2)).toFixed(2)}</strong>
+            </div>
+          `}
+          <div class="receipt-summary-row" style="font-weight:700;">
+            <span>Total GST Tax</span>
             <strong>₹${d.tax.toFixed(2)}</strong>
           </div>
           <div class="receipt-grand-row">
@@ -2155,13 +2253,39 @@
               <span>•••• •••• •••• ${d.cardLast4 || '4242'} (${d.cardAuth || 'AUTH-88219'})</span>
             </div>
           ` : ''}
+
+          ${(d.hsnTaxSummary && d.hsnTaxSummary.length > 0) ? `
+            <div style="margin-top:10px;padding-top:6px;border-top:1px dashed #cbd5e1;font-size:9.5px;">
+              <div style="font-weight:700;margin-bottom:4px;color:#475569;text-align:left;">HSN/SAC Tax Breakdown</div>
+              <table style="width:100%;text-align:right;font-size:9.5px;border-collapse:collapse;">
+                <thead>
+                  <tr style="color:#64748b;border-bottom:1px solid #e2e8f0;">
+                    <th style="text-align:left;padding:2px 0;">HSN</th>
+                    <th style="padding:2px 4px;">Taxable</th>
+                    <th style="padding:2px 4px;">Rate</th>
+                    <th style="padding:2px 0;">Tax</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  ${d.hsnTaxSummary.map(h => `
+                    <tr>
+                      <td style="text-align:left;font-family:monospace;padding:2px 0;">${h.hsn_code}</td>
+                      <td style="padding:2px 4px;">₹${(h.taxable_value || 0).toFixed(2)}</td>
+                      <td style="padding:2px 4px;">${h.gst_rate}%</td>
+                      <td style="font-weight:600;padding:2px 0;">₹${(h.total_tax || 0).toFixed(2)}</td>
+                    </tr>
+                  `).join('')}
+                </tbody>
+              </table>
+            </div>
+          ` : ''}
         </div>
 
         <div class="receipt-slip-footer">
           <div class="receipt-barcode">||||| | |||| ||| |||| | |||||</div>
-          <div>*${d.receiptId}*</div>
+          <div>*${d.invoiceNumber || d.receiptId}*</div>
           <div style="margin-top:6px;">Thank you for shopping at GroceryPro!</div>
-          <div style="font-size:9.5px;color:var(--outline);">Status: PAID IN FULL · Lane 04</div>
+          <div style="font-size:9.5px;color:var(--outline);">GST Tax Invoice · Paid in Full · Lane 04</div>
         </div>
       `;
     }
