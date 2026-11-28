@@ -693,7 +693,7 @@
           <span id="subtotal">₹0.00</span>
         </div>
         <div class="cart-subtotal-row">
-          <span>Est. Tax (8.25%)</span>
+          <span>Estimated GST</span>
           <span id="tax-amt">₹0.00</span>
         </div>
         <div class="divider" style="margin:4px 0;"></div>
@@ -976,8 +976,8 @@
     function renderCart() {
       const items = cartData.items || [];
       const total = cartData.grand_total || 0;
-      const tax = total * 0.0825;
-      const grand = total + tax;
+      const tax = Number(cartData.tax || 0);
+      const grand = Number(cartData.final_due ?? (total + tax));
       const badge = document.getElementById('cart-badge');
       badge.textContent = items.reduce((s,i) => s + i.qty, 0);
 
@@ -1079,7 +1079,7 @@
         const data = await res.json();
         if (data.success) {
           const subtotal = Number(data.grand_total || 0);
-          const tax = Number(data.tax !== undefined ? data.tax : (subtotal * 0.0825));
+          const tax = Number(data.tax || 0);
           const grand = Number(data.final_due !== undefined ? data.final_due : (subtotal + tax));
           showReceipt(data.receipt, subtotal, tax, grand);
           await loadItems();
@@ -1171,7 +1171,7 @@
             <strong>₹${d.subtotal.toFixed(2)}</strong>
           </div>
           <div class="receipt-summary-row">
-            <span>Tax (8.25%)</span>
+            <span>GST</span>
             <strong>₹${d.tax.toFixed(2)}</strong>
           </div>
           <div class="receipt-grand-row">
@@ -1328,7 +1328,7 @@
               <td width="130" align="right"><strong>₹${d.subtotal.toFixed(2)}</strong></td>
             </tr>
             <tr>
-              <td colspan="2" align="right" style="color:#555;">Sales Tax (8.25%):</td>
+              <td colspan="2" align="right" style="color:#555;">GST:</td>
               <td align="right"><strong>₹${d.tax.toFixed(2)}</strong></td>
             </tr>
             <tr class="grand-total-row">
@@ -1394,7 +1394,7 @@
 
       txt += dash + '\n';
       txt += 'Subtotal:'.padEnd(30, ' ') + ('₹' + d.subtotal.toFixed(2)).padStart(12, ' ') + '\n';
-      txt += 'Tax (8.25%):'.padEnd(30, ' ') + ('₹' + d.tax.toFixed(2)).padStart(12, ' ') + '\n';
+      txt += 'GST:'.padEnd(30, ' ') + ('₹' + d.tax.toFixed(2)).padStart(12, ' ') + '\n';
       txt += line + '\n';
       txt += 'FINAL BALANCE DUE:'.padEnd(30, ' ') + ('₹' + d.grand.toFixed(2)).padStart(12, ' ') + '\n';
       txt += line + '\n';
@@ -1493,7 +1493,7 @@
               <td class="text-right">₹${d.subtotal.toFixed(2)}</td>
             </tr>
             <tr>
-              <td>Tax (8.25%):</td>
+              <td>GST:</td>
               <td class="text-right">₹${d.tax.toFixed(2)}</td>
             </tr>
             <tr class="grand-row">

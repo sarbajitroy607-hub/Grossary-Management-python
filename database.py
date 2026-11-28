@@ -8,6 +8,7 @@ migration for existing CSV records.
 
 import csv
 import os
+from decimal import Decimal, ROUND_HALF_UP
 from contextlib import contextmanager
 from datetime import datetime, timezone
 
@@ -44,6 +45,13 @@ DEFAULT_PRODUCTS = [
     {"name": "soap", "price": 20.0, "stock": 10, "category": "Cleaning"},
     {"name": "surf", "price": 25.0, "stock": 10, "category": "Cleaning"},
 ]
+
+
+def generate_ean13(product_id):
+    """Return a valid, deterministic EAN-13 retail barcode for a product ID."""
+    body = f"890{int(product_id):09d}"  # GS1 India prefix + nine-digit internal item number
+    check = (10 - sum((3 if index % 2 else 1) * int(digit) for index, digit in enumerate(body)) % 10) % 10
+    return f"{body}{check}"
 
 # ── SQLAlchemy Setup ─────────────────────────────────────────────────
 engine = create_engine(
@@ -116,6 +124,13 @@ class Product(Base):
     price = Column(Float, nullable=False)
     stock = Column(Integer, nullable=False, default=0)
     category = Column(String(100), nullable=False, default="General")
+    sku = Column(String(64), nullable=True, index=True)
+    barcode = Column(String(64), nullable=True, index=True)
+    purchase_cost = Column(Float, nullable=False, default=0.0)
+    min_stock = Column(Integer, nullable=False, default=3)
+    expiry_date = Column(String(10), nullable=True)
+    image_url = Column(String(255), nullable=True)
+    is_active = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
@@ -125,6 +140,13 @@ class Product(Base):
             "price": float(self.price),
             "stock": int(self.stock),
             "category": self.category or "General",
+            "sku": self.sku or f"GP-{self.id:05d}",
+            "barcode": self.barcode or "",
+            "purchase_cost": float(self.purchase_cost or 0),
+            "min_stock": int(self.min_stock or 0),
+            "expiry_date": self.expiry_date or "",
+            "image_url": self.image_url or "",
+            "is_active": bool(self.is_active),
         }
 
 
@@ -181,6 +203,73 @@ class CartItem(Base):
         }
 
 
+class InventoryMovement(Base):
+    """Append-only stock audit trail for all operational inventory changes."""
+    __tablename__ = "inventory_movements"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    product_name = Column(String(100), nullable=False, index=True)
+    quantity_delta = Column(Integer, nullable=False)
+    quantity_after = Column(Integer, nullable=False)
+    movement_type = Column(String(30), nullable=False)
+    reason = Column(String(255), nullable=True)
+    reference = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        return {"id": self.id, "product_name": self.product_name, "quantity_delta": self.quantity_delta,
+                "quantity_after": self.quantity_after, "movement_type": self.movement_type,
+                "reason": self.reason or "", "reference": self.reference or "",
+                "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else ""}
+
+
+class Supplier(Base):
+    __tablename__ = "suppliers"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    name = Column(String(120), nullable=False, unique=True)
+    contact_name = Column(String(100), nullable=True)
+    email = Column(String(120), nullable=True)
+    phone = Column(String(30), nullable=True)
+    address = Column(String(255), nullable=True)
+    is_active = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {"id": self.id, "name": self.name, "contact_name": self.contact_name or "",
+                "email": self.email or "", "phone": self.phone or "", "address": self.address or "",
+                "is_active": bool(self.is_active)}
+
+
+class PurchaseOrder(Base):
+    __tablename__ = "purchase_orders"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    supplier_id = Column(Integer, nullable=False, index=True)
+    reference = Column(String(64), unique=True, nullable=False, index=True)
+    status = Column(String(20), nullable=False, default="open")  # open, partial, received, cancelled
+    notes = Column(String(255), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self, supplier_name="", lines=None):
+        return {"id": self.id, "reference": self.reference, "supplier_id": self.supplier_id,
+                "supplier_name": supplier_name, "status": self.status, "notes": self.notes or "",
+                "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+                "lines": lines or []}
+
+
+class PurchaseOrderLine(Base):
+    __tablename__ = "purchase_order_lines"
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    purchase_order_id = Column(Integer, nullable=False, index=True)
+    product_name = Column(String(100), nullable=False)
+    ordered_qty = Column(Integer, nullable=False)
+    received_qty = Column(Integer, nullable=False, default=0)
+    unit_cost = Column(Float, nullable=False, default=0.0)
+
+    def to_dict(self):
+        return {"id": self.id, "product_name": self.product_name, "ordered_qty": self.ordered_qty,
+                "received_qty": self.received_qty, "remaining_qty": self.ordered_qty - self.received_qty,
+                "unit_cost": float(self.unit_cost or 0)}
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -210,7 +299,8 @@ def init_db():
     os.makedirs(DATA_DIR, exist_ok=True)
     Base.metadata.create_all(bind=engine)
 
-    # Safely migrate existing tables if columns are missing
+    # Lightweight, idempotent SQLite migrations for installations created before
+    # the richer catalog and audit fields were introduced.
     try:
         with engine.connect() as conn:
             res = conn.execute(text("PRAGMA table_info(sales);")).fetchall()
@@ -219,6 +309,15 @@ def init_db():
                 conn.execute(text("ALTER TABLE sales ADD COLUMN customer_id INTEGER;"))
             if "customer_name" not in cols:
                 conn.execute(text("ALTER TABLE sales ADD COLUMN customer_name VARCHAR(100);"))
+            product_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(products);")).fetchall()]
+            migrations = {
+                "sku": "VARCHAR(64)", "barcode": "VARCHAR(64)", "purchase_cost": "FLOAT DEFAULT 0",
+                "min_stock": "INTEGER DEFAULT 3", "expiry_date": "VARCHAR(10)",
+                "image_url": "VARCHAR(255)", "is_active": "INTEGER DEFAULT 1",
+            }
+            for column, definition in migrations.items():
+                if column not in product_cols:
+                    conn.execute(text(f"ALTER TABLE products ADD COLUMN {column} {definition};"))
             conn.commit()
     except Exception:
         pass
@@ -319,12 +418,20 @@ def init_db():
             db.add(admin_user)
             db.add(cashier_user)
 
+        # Assign durable identifiers to legacy products. Existing supplied
+        # identifiers are never overwritten.
+        for product in db.query(Product).all():
+            if not product.sku:
+                product.sku = f"GP-{product.id:05d}"
+            if not product.barcode:
+                product.barcode = generate_ean13(product.id)
+
 
 # ── Product API ───────────────────────────────────────────────────────
 def get_all_products():
     """Return list of all product dicts sorted by ID."""
     with get_db() as db:
-        products = db.query(Product).order_by(Product.id.asc()).all()
+        products = db.query(Product).filter(Product.is_active == 1).order_by(Product.id.asc()).all()
         return [p.to_dict() for p in products]
 
 
@@ -338,7 +445,7 @@ def get_product(name):
         return p.to_dict() if p else None
 
 
-def update_stock(name, new_qty):
+def update_stock(name, new_qty, reason="Manual stock adjustment", reference=""):
     """Set the stock of a product. Returns True on success, False if not found."""
     if not name:
         return False
@@ -346,8 +453,15 @@ def update_stock(name, new_qty):
     with get_db() as db:
         p = db.query(Product).filter(Product.name == clean_name).first()
         if p:
-            p.stock = int(new_qty)
+            target = int(new_qty)
+            if target < 0:
+                return False
+            delta = target - p.stock
+            p.stock = target
             p.updated_at = datetime.now(timezone.utc)
+            if delta:
+                db.add(InventoryMovement(product_name=clean_name, quantity_delta=delta,
+                       quantity_after=target, movement_type="adjustment", reason=reason, reference=reference))
             return True
         return False
 
@@ -375,7 +489,8 @@ def add_product(name, price, qty, category="General"):
             db.add(new_p)
 
 
-def create_product(name, price, stock, category="General"):
+def create_product(name, price, stock, category="General", sku=None, barcode=None,
+                   purchase_cost=0, min_stock=3, expiry_date=None, image_url=None):
     """
     Explicitly create a new product.
     Returns error if the product name already exists or inputs are invalid.
@@ -395,24 +510,59 @@ def create_product(name, price, stock, category="General"):
         return {"success": False, "message": "Stock cannot be negative."}
 
     clean_cat = str(category or "General").strip() or "General"
+    sku_clean = str(sku or "").strip().upper()
+    barcode_clean = str(barcode or "").strip()
+    try:
+        cost_val, min_stock_val = float(purchase_cost or 0), int(min_stock or 0)
+    except (ValueError, TypeError):
+        return {"success": False, "message": "Purchase cost and minimum stock must be valid."}
+    if cost_val < 0 or min_stock_val < 0:
+        return {"success": False, "message": "Purchase cost and minimum stock cannot be negative."}
 
     with get_db() as db:
         existing = db.query(Product).filter(Product.name == clean_name).first()
         if existing:
             return {"success": False, "message": f"Product '{clean_name.capitalize()}' already exists."}
+        if sku_clean and db.query(Product).filter(Product.sku == sku_clean).first():
+            return {"success": False, "message": "That SKU is already assigned to another product."}
+        if barcode_clean and db.query(Product).filter(Product.barcode == barcode_clean).first():
+            return {"success": False, "message": "That barcode is already assigned to another product."}
 
         prod = Product(
             name=clean_name,
             price=price_val,
             stock=stock_val,
-            category=clean_cat
+            category=clean_cat, sku=sku_clean or None, barcode=barcode_clean or None,
+            purchase_cost=cost_val, min_stock=min_stock_val, expiry_date=expiry_date or None,
+            image_url=image_url or None
         )
         db.add(prod)
         db.flush()
+        if not prod.sku:
+            prod.sku = f"GP-{prod.id:05d}"
+        if not prod.barcode:
+            prod.barcode = generate_ean13(prod.id)
+        if stock_val:
+            db.add(InventoryMovement(product_name=clean_name, quantity_delta=stock_val,
+                   quantity_after=stock_val, movement_type="opening", reason="Initial product stock"))
         return {"success": True, "product": prod.to_dict(), "message": f"'{clean_name.capitalize()}' created successfully!"}
 
 
-def update_product(name, new_name=None, price=None, stock=None, category=None):
+def get_product_by_code(code):
+    """Find an active product by EAN/UPC barcode, SKU, or exact product name."""
+    clean_code = str(code or "").strip()
+    if not clean_code:
+        return None
+    with get_db() as db:
+        product = db.query(Product).filter(
+            Product.is_active == 1,
+            (Product.barcode == clean_code) | (func.lower(Product.sku) == clean_code.lower()) |
+            (func.lower(Product.name) == clean_code.lower())
+        ).first()
+        return product.to_dict() if product else None
+
+
+def update_product(name, new_name=None, price=None, stock=None, category=None, **metadata):
     """
     Update details (name, price, stock, category) of an existing product.
     """
@@ -452,12 +602,34 @@ def update_product(name, new_name=None, price=None, stock=None, category=None):
                 s_val = int(stock)
                 if s_val < 0:
                     return {"success": False, "message": "Stock cannot be negative."}
+                delta = s_val - prod.stock
                 prod.stock = s_val
+                if delta:
+                    db.add(InventoryMovement(product_name=prod.name, quantity_delta=delta,
+                           quantity_after=s_val, movement_type="adjustment", reason="Product edit"))
             except (ValueError, TypeError):
                 return {"success": False, "message": "Invalid stock value."}
 
         if category is not None:
             prod.category = str(category).strip() or "General"
+
+        for field in ("sku", "barcode", "expiry_date", "image_url"):
+            if field in metadata and metadata[field] is not None:
+                value = str(metadata[field]).strip() or None
+                if field in ("sku", "barcode") and value:
+                    conflict = db.query(Product).filter(getattr(Product, field) == value, Product.id != prod.id).first()
+                    if conflict:
+                        return {"success": False, "message": f"That {field} is already assigned to another product."}
+                setattr(prod, field, value)
+        for field in ("purchase_cost", "min_stock"):
+            if field in metadata and metadata[field] is not None:
+                try:
+                    value = float(metadata[field]) if field == "purchase_cost" else int(metadata[field])
+                except (ValueError, TypeError):
+                    return {"success": False, "message": f"Invalid {field.replace('_', ' ')}."}
+                if value < 0:
+                    return {"success": False, "message": f"{field.replace('_', ' ').capitalize()} cannot be negative."}
+                setattr(prod, field, value)
 
         prod.updated_at = datetime.now(timezone.utc)
         return {"success": True, "product": prod.to_dict(), "message": "Product updated successfully."}
@@ -540,7 +712,7 @@ def get_z_report(target_date=None):
 
     total_items_sold = sum(int(s.get("qty", 1)) for s in sales)
     net_sales = sum(float(s.get("total", 0.0)) for s in sales)
-    tax_rate = 0.0825
+    tax_rate = int(os.environ.get("GST_RATE_BPS", "0")) / 10000
     tax_collected = round(net_sales * tax_rate, 2)
     gross_total = round(net_sales + tax_collected, 2)
 
@@ -582,7 +754,7 @@ def get_z_report(target_date=None):
         "transaction_count": transaction_count,
         "total_items_sold": total_items_sold,
         "net_sales": round(net_sales, 2),
-        "tax_rate": "8.25%",
+        "tax_rate": f"{tax_rate * 100:g}%",
         "tax_collected": tax_collected,
         "gross_total": gross_total,
         "payment_breakdown": {
@@ -890,9 +1062,8 @@ def merge_cart_on_login(session_id, customer_id):
 # ── Transaction-Safe Inventory & Cart Operations ────────────────────
 def reserve_stock_and_add_to_cart(session_id, item_name, qty, customer_id=None):
     """
-    Atomically verifies inventory stock, decrements it, and adds to cart
-    within a SINGLE database transaction.
-    If stock is insufficient or any error occurs, rolls back cleanly.
+    Add to a cart without changing inventory. Stock is checked both here and
+    again under a checkout transaction; only a completed sale decrements stock.
     """
     clean_name = str(item_name or "").lower().strip()
     try:
@@ -907,22 +1078,15 @@ def reserve_stock_and_add_to_cart(session_id, item_name, qty, customer_id=None):
         prod = db.query(Product).filter(Product.name == clean_name).with_for_update().first()
         if not prod:
             return {"success": False, "message": f"'{clean_name.capitalize()}' is not available.", "status": 404}
-        if qty_int > prod.stock:
-            return {"success": False, "message": f"Only {prod.stock} units in stock.", "status": 400}
-
-        # Atomically deduct stock
-        prod.stock -= qty_int
-        prod.updated_at = datetime.now(timezone.utc)
-
-        # Atomically update or insert cart item
+        existing_qty = 0
         query = db.query(CartItem).filter(CartItem.item_name == clean_name)
         if customer_id:
             cart_row = query.filter(CartItem.customer_id == int(customer_id)).first()
         else:
-            cart_row = query.filter(
-                CartItem.session_id == str(session_id),
-                CartItem.customer_id.is_(None)
-            ).first()
+            cart_row = query.filter(CartItem.session_id == str(session_id), CartItem.customer_id.is_(None)).first()
+        existing_qty = cart_row.qty if cart_row else 0
+        if qty_int + existing_qty > prod.stock:
+            return {"success": False, "message": f"Only {prod.stock} units in stock.", "status": 400}
 
         if cart_row:
             cart_row.qty += qty_int
@@ -939,15 +1103,14 @@ def reserve_stock_and_add_to_cart(session_id, item_name, qty, customer_id=None):
         return {
             "success": True,
             "message": f"Added {qty_int}x {clean_name.capitalize()} to cart!",
-            "remaining_stock": prod.stock,
+            "available_stock": prod.stock,
             "status": 200
         }
 
 
 def release_stock_and_remove_from_cart(session_id, item_name, qty, customer_id=None):
     """
-    Atomically increments inventory stock and removes/decrements from cart
-    within a SINGLE database transaction.
+    Remove/decrement a cart line. Inventory was never reserved by the cart.
     """
     clean_name = str(item_name or "").lower().strip()
     try:
@@ -970,12 +1133,6 @@ def release_stock_and_remove_from_cart(session_id, item_name, qty, customer_id=N
         if qty_int <= 0 or qty_int > cart_row.qty:
             return {"success": False, "message": f"You only have {cart_row.qty} in cart.", "status": 400}
 
-        # Restock product
-        prod = db.query(Product).filter(Product.name == clean_name).with_for_update().first()
-        if prod:
-            prod.stock += qty_int
-            prod.updated_at = datetime.now(timezone.utc)
-
         # Update cart
         if qty_int >= cart_row.qty:
             db.delete(cart_row)
@@ -992,8 +1149,8 @@ def release_stock_and_remove_from_cart(session_id, item_name, qty, customer_id=N
 
 def release_stock_and_clear_cart(session_id=None, customer_id=None):
     """
-    Atomically restores all inventory quantities and clears the cart
-    within a SINGLE database transaction.
+    Clears a cart; no inventory restoration is needed because carts are not
+    reservations.
     """
     with get_db() as db:
         query = db.query(CartItem)
@@ -1008,13 +1165,9 @@ def release_stock_and_clear_cart(session_id=None, customer_id=None):
             items = []
 
         for it in items:
-            prod = db.query(Product).filter(Product.name == it.item_name).with_for_update().first()
-            if prod:
-                prod.stock += it.qty
-                prod.updated_at = datetime.now(timezone.utc)
             db.delete(it)
 
-        return {"success": True, "message": "Cart cleared and stock restored."}
+        return {"success": True, "message": "Cart cleared."}
 
 
 def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, customer_id=None, customer_name=None, customer_email=None):
@@ -1046,11 +1199,15 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
         if not cart_rows:
             return {"success": False, "message": "Your cart is empty!", "status": 400}
 
-        # Consolidate cart items
+        # Lock every product and validate stock at the last responsible moment.
         receipt = []
         for it in cart_rows:
-            prod = db.query(Product).filter(Product.name == it.item_name).first()
-            unit_price = float(prod.price) if prod else 0.0
+            prod = db.query(Product).filter(Product.name == it.item_name).with_for_update().first()
+            if not prod or not prod.is_active:
+                return {"success": False, "message": f"'{it.item_name}' is no longer available.", "status": 400}
+            if it.qty > prod.stock:
+                return {"success": False, "message": f"Insufficient stock for {it.item_name}. Available: {prod.stock}.", "status": 409}
+            unit_price = float(prod.price)
             line_total = round(it.qty * unit_price, 2)
             receipt.append({
                 "name": it.item_name,
@@ -1059,8 +1216,13 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
                 "total": line_total
             })
 
-        grand_total = sum(i["total"] for i in receipt)
-        tax = round(grand_total * 0.0825, 2)
+        # Currency arithmetic is performed in paise. GST is configuration, not
+        # a made-up universal rate: set GST_RATE_BPS per deployment/category.
+        grand_total_paise = sum(int((Decimal(str(i["total"])) * 100).quantize(Decimal("1"), rounding=ROUND_HALF_UP)) for i in receipt)
+        grand_total = grand_total_paise / 100
+        gst_bps = int(os.environ.get("GST_RATE_BPS", "0"))
+        tax_paise = (grand_total_paise * gst_bps + 5000) // 10000
+        tax = tax_paise / 100
         final_due = round(grand_total + tax, 2)
         try:
             tender_val = float(tender_amount or 0.0)
@@ -1075,8 +1237,22 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
         change_due = max(0.0, round(actual_tender - final_due, 2)) if clean_payment == "Cash" else 0.0
         sold_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
+        low_stock_alerts = []
         # Persist sale lines
         for item in receipt:
+            prod = db.query(Product).filter(Product.name == item["name"]).with_for_update().first()
+            prod.stock -= item["qty"]
+            prod.updated_at = datetime.now(timezone.utc)
+            db.add(InventoryMovement(product_name=item["name"], quantity_delta=-item["qty"],
+                   quantity_after=prod.stock, movement_type="sale", reason="Completed checkout", reference=str(session_id)))
+            if prod.stock <= prod.min_stock:
+                low_stock_alerts.append({
+                    "name": prod.name,
+                    "stock": prod.stock,
+                    "min_stock": prod.min_stock,
+                    "status": "OUT_OF_STOCK" if prod.stock == 0 else "LOW_STOCK",
+                    "message": f"'{prod.name.capitalize()}' is now {'depleted (0 units)' if prod.stock == 0 else f'low stock ({prod.stock} units remaining)'}."
+                })
             sale = Sale(
                 session_id=str(session_id) if session_id else "",
                 customer_id=int(customer_id) if customer_id else None,
@@ -1101,16 +1277,257 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0, custom
             "receipt": receipt,
             "grand_total": grand_total,
             "tax": tax,
+            "tax_rate_bps": gst_bps,
             "final_due": final_due,
             "payment_method": clean_payment,
             "tender_amount": actual_tender,
             "change_due": change_due,
+            "low_stock_alerts": low_stock_alerts,
             "customer": {
                 "id": customer_id,
                 "name": customer_name,
                 "email": customer_email
             } if customer_id else None,
             "status": 200
+        }
+
+
+def get_inventory_movements(limit=100, product_name=None, direction=None):
+    with get_db() as db:
+        query = db.query(InventoryMovement)
+        if product_name:
+            query = query.filter(InventoryMovement.product_name == str(product_name).strip().lower())
+        if direction == "in":
+            query = query.filter(InventoryMovement.quantity_delta > 0)
+        elif direction == "out":
+            query = query.filter(InventoryMovement.quantity_delta < 0)
+        rows = query.order_by(desc(InventoryMovement.id)).limit(min(max(int(limit), 1), 500)).all()
+        return [row.to_dict() for row in rows]
+
+
+def get_dashboard_metrics():
+    """Analytics derived exclusively from persisted products, customers and sales."""
+    with get_db() as db:
+        products = db.query(Product).filter(Product.is_active == 1).all()
+        sales = db.query(Sale).all()
+        total_revenue = round(sum(float(s.total or 0) for s in sales), 2)
+        total_cost = round(sum(float(s.unit_price or 0) * s.qty for s in sales), 2)
+        days = {}
+        payments = {"Cash": 0, "UPI": 0, "Card": 0}
+        best = {}
+        for sale in sales:
+            day = (sale.sold_at or "")[:10]
+            days[day] = round(days.get(day, 0) + float(sale.total or 0), 2)
+            payments[sale.payment_method] = round(payments.get(sale.payment_method, 0) + float(sale.total or 0), 2)
+            best[sale.item_name] = best.get(sale.item_name, 0) + int(sale.qty or 0)
+        inventory_value = round(sum(float(p.purchase_cost or 0) * p.stock for p in products), 2)
+        return {
+            "total_revenue": total_revenue, "total_orders": len({(s.session_id, s.sold_at) for s in sales}),
+            "total_products": len(products), "low_stock_products": sum(p.stock <= p.min_stock for p in products),
+            "total_customers": db.query(Customer).count(), "estimated_gross_profit": round(total_revenue - total_cost, 2),
+            "inventory_value": inventory_value, "daily_sales": [{"date": k, "total": v} for k, v in sorted(days.items())[-31:]],
+            "payment_distribution": payments,
+            "best_selling_products": [{"name": k, "qty": v} for k, v in sorted(best.items(), key=lambda x: x[1], reverse=True)[:5]],
+        }
+
+
+def get_suppliers():
+    with get_db() as db:
+        return [s.to_dict() for s in db.query(Supplier).order_by(Supplier.name.asc()).all()]
+
+
+def save_supplier(data, supplier_id=None):
+    name = str((data or {}).get("name") or "").strip()
+    if not name:
+        return {"success": False, "message": "Supplier name is required."}
+    if len(name) > 120:
+        return {"success": False, "message": "Supplier name must be 120 characters or fewer."}
+    email = str((data or {}).get("email") or "").strip().lower()
+    phone = str((data or {}).get("phone") or "").strip()
+    if email and ("@" not in email or "." not in email.rsplit("@", 1)[-1]):
+        return {"success": False, "message": "Enter a valid supplier email address."}
+    if phone and len(phone) < 7:
+        return {"success": False, "message": "Enter a valid supplier phone number."}
+    with get_db() as db:
+        supplier = db.query(Supplier).filter(Supplier.id == int(supplier_id)).first() if supplier_id else None
+        if not supplier:
+            if db.query(Supplier).filter(func.lower(Supplier.name) == name.lower()).first():
+                return {"success": False, "message": "A supplier with that name already exists."}
+            supplier = Supplier(name=name)
+            db.add(supplier)
+        for field in ("name", "contact_name", "email", "phone", "address"):
+            if field in data:
+                value = email if field == "email" else phone if field == "phone" else str(data[field] or "").strip()
+                setattr(supplier, field, value or None)
+        supplier.is_active = 1
+        db.flush()
+        return {"success": True, "supplier": supplier.to_dict(), "message": "Supplier saved."}
+
+
+def deactivate_supplier(supplier_id):
+    with get_db() as db:
+        supplier = db.query(Supplier).filter(Supplier.id == int(supplier_id)).first()
+        if not supplier:
+            return {"success": False, "message": "Supplier not found."}
+        supplier.is_active = 0
+        return {"success": True, "message": "Supplier deactivated."}
+
+
+def get_purchase_orders():
+    with get_db() as db:
+        orders = db.query(PurchaseOrder).order_by(desc(PurchaseOrder.id)).all()
+        suppliers = {s.id: s.name for s in db.query(Supplier).all()}
+        return [order.to_dict(suppliers.get(order.supplier_id, "Unknown supplier"),
+                [line.to_dict() for line in db.query(PurchaseOrderLine).filter(PurchaseOrderLine.purchase_order_id == order.id).all()]) for order in orders]
+
+
+def create_purchase_order(supplier_id, lines, notes=""):
+    try:
+        supplier_id = int(supplier_id)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Select an active supplier."}
+    if not isinstance(lines, list) or not lines:
+        return {"success": False, "message": "Add at least one product line to the purchase order."}
+    with get_db() as db:
+        supplier = db.query(Supplier).filter(Supplier.id == supplier_id, Supplier.is_active == 1).first()
+        if not supplier:
+            return {"success": False, "message": "Selected supplier is not active."}
+        checked = []
+        for line in lines:
+            name = str(line.get("product_name") or "").strip().lower()
+            try:
+                qty, cost = int(line.get("ordered_qty")), float(line.get("unit_cost", 0))
+            except (TypeError, ValueError):
+                return {"success": False, "message": "Each line needs a valid quantity and unit cost."}
+            if qty <= 0 or cost < 0:
+                return {"success": False, "message": "Ordered quantity must be positive and unit cost cannot be negative."}
+            if not db.query(Product).filter(Product.name == name, Product.is_active == 1).first():
+                return {"success": False, "message": f"Product '{name}' is not in the active catalog."}
+            checked.append((name, qty, cost))
+        reference = f"PO-{datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        order = PurchaseOrder(supplier_id=supplier_id, reference=reference, notes=str(notes or "").strip()[:255])
+        db.add(order); db.flush()
+        for name, qty, cost in checked:
+            db.add(PurchaseOrderLine(purchase_order_id=order.id, product_name=name, ordered_qty=qty, unit_cost=cost))
+        db.flush()
+        return {"success": True, "order": order.to_dict(supplier.name, [line.to_dict() for line in db.query(PurchaseOrderLine).filter_by(purchase_order_id=order.id)]), "message": f"Purchase order {reference} created."}
+
+
+def receive_purchase_order(order_id, receipts):
+    if not isinstance(receipts, list) or not receipts:
+        return {"success": False, "message": "Enter at least one received quantity."}
+    with get_db() as db:
+        order = db.query(PurchaseOrder).filter(PurchaseOrder.id == int(order_id)).with_for_update().first()
+        if not order or order.status in ("received", "cancelled"):
+            return {"success": False, "message": "This purchase order cannot receive stock."}
+        lines = {line.id: line for line in db.query(PurchaseOrderLine).filter_by(purchase_order_id=order.id).with_for_update().all()}
+        changes = []
+        for receipt in receipts:
+            try: line_id, qty = int(receipt.get("line_id")), int(receipt.get("received_qty", 0))
+            except (TypeError, ValueError): return {"success": False, "message": "Invalid received quantity."}
+            if qty == 0: continue
+            line = lines.get(line_id)
+            if not line or qty < 0 or qty > line.ordered_qty - line.received_qty:
+                return {"success": False, "message": "Received quantity exceeds the outstanding order amount."}
+            product = db.query(Product).filter(Product.name == line.product_name).with_for_update().first()
+            if not product: return {"success": False, "message": f"Product '{line.product_name}' is unavailable."}
+            line.received_qty += qty; product.stock += qty; product.purchase_cost = line.unit_cost; product.updated_at = datetime.now(timezone.utc)
+            db.add(InventoryMovement(product_name=product.name, quantity_delta=qty, quantity_after=product.stock, movement_type="purchase_receipt", reason=f"Received against {order.reference}", reference=order.reference))
+            changes.append(f"{qty} × {product.name}")
+        if not changes: return {"success": False, "message": "Enter a quantity greater than zero."}
+        order.status = "received" if all(line.received_qty == line.ordered_qty for line in lines.values()) else "partial"
+        return {"success": True, "message": f"Received {', '.join(changes)}. Order is now {order.status}."}
+
+
+# ── Low Stock Notification System API ────────────────────────────────
+def get_low_stock_alerts():
+    """
+    Retrieve all active products currently at or below their configured minimum stock threshold.
+    Categorizes alerts by urgency, calculates shortage, and provides suggested reorder amounts.
+    """
+    with get_db() as db:
+        products = db.query(Product).filter(
+            Product.is_active == 1,
+            Product.stock <= Product.min_stock
+        ).order_by(Product.stock.asc()).all()
+
+        alerts = []
+        critical_count = 0
+        warning_count = 0
+
+        for p in products:
+            is_depleted = (p.stock == 0)
+            if is_depleted:
+                critical_count += 1
+                urgency = "CRITICAL"
+            elif p.stock <= max(1, p.min_stock // 2):
+                critical_count += 1
+                urgency = "HIGH"
+            else:
+                warning_count += 1
+                urgency = "MEDIUM"
+
+            shortage = max(0, p.min_stock - p.stock)
+            suggested_reorder = max(p.min_stock * 2 - p.stock, 10)
+
+            alerts.append({
+                "name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": f"GP-{p.name[:3].upper()}",
+                "barcode": p.barcode or "",
+                "category": p.category or "General",
+                "price": float(p.price),
+                "stock": int(p.stock),
+                "min_stock": int(p.min_stock),
+                "shortage": shortage,
+                "suggested_reorder": suggested_reorder,
+                "urgency": urgency,
+                "is_depleted": is_depleted,
+                "status_label": "OUT OF STOCK" if is_depleted else "LOW STOCK"
+            })
+
+        return {
+            "success": True,
+            "total_alerts": len(alerts),
+            "critical_count": critical_count,
+            "warning_count": warning_count,
+            "alerts": alerts
+        }
+
+
+def quick_restock_product(name, restock_qty, reference="Quick Restock Alert"):
+    """
+    Rapidly replenish stock for a low-inventory product.
+    Updates product stock and logs an InventoryMovement record.
+    """
+    clean_name = str(name or "").lower().strip()
+    try:
+        qty_int = int(restock_qty)
+    except (ValueError, TypeError):
+        return {"success": False, "message": "Invalid restock quantity."}
+
+    if qty_int <= 0:
+        return {"success": False, "message": "Restock quantity must be greater than zero."}
+
+    with get_db() as db:
+        prod = db.query(Product).filter(Product.name == clean_name).with_for_update().first()
+        if not prod:
+            return {"success": False, "message": f"Product '{clean_name.capitalize()}' not found."}
+
+        prod.stock += qty_int
+        prod.updated_at = datetime.now(timezone.utc)
+        db.add(InventoryMovement(
+            product_name=prod.name,
+            quantity_delta=qty_int,
+            quantity_after=prod.stock,
+            movement_type="restock",
+            reason="Quick restock alert trigger",
+            reference=reference or "Quick Alert"
+        ))
+        return {
+            "success": True,
+            "message": f"Successfully restocked {qty_int} units for '{prod.name.capitalize()}'. New stock: {prod.stock}.",
+            "product": prod.to_dict()
         }
 
 

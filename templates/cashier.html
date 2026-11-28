@@ -1111,9 +1111,9 @@
         </div>
         <div class="scanner-sim-pills">
           <span style="font-size:10.5px;font-weight:700;color:#64748b;">Simulate Scan:</span>
-          <button type="button" class="sim-chip" onclick="simulateHardwareScan('89000001')" title="Simulate scanning Rice">🌾 89000001 (Rice)</button>
-          <button type="button" class="sim-chip" onclick="simulateHardwareScan('89000012')" title="Simulate scanning Coffee">☕ 89000012 (Coffee)</button>
-          <button type="button" class="sim-chip" onclick="simulateHardwareScan('GP-MIL')" title="Simulate scanning SKU GP-MIL">🥛 GP-MIL (Milk)</button>
+          <button type="button" class="sim-chip" id="sim-barcode-one" title="Simulate scanning a catalog EAN barcode">Loading catalog barcode…</button>
+          <button type="button" class="sim-chip" id="sim-barcode-two" title="Simulate scanning a catalog SKU">Loading catalog SKU…</button>
+          <button type="button" class="sim-chip" id="sim-barcode-three" title="Simulate scanning a second catalog barcode">Loading catalog barcode…</button>
           <button type="button" class="sim-chip sim-chip-err" onclick="simulateHardwareScan('99999999')" title="Simulate invalid scan">⚠️ 99999999 (Error)</button>
         </div>
       </div>
@@ -1214,7 +1214,7 @@
           <strong id="tape-subtotal">₹0.00</strong>
         </div>
         <div class="calc-row">
-          <span>Tax (8.25%)</span>
+          <span>GST</span>
           <strong id="tape-tax">₹0.00</strong>
         </div>
         <div class="calc-grand">
@@ -1519,9 +1519,23 @@
         const res = await fetch('/api/items');
         allProducts = await res.json();
         renderTouchpad('all');
+        refreshSimulatorChips();
       } catch (e) {
         showToast('Error loading product catalog', 'error');
       }
+    }
+
+    function refreshSimulatorChips() {
+      const samples = allProducts.filter(p => p.stock > 0).slice(0, 3);
+      ['sim-barcode-one', 'sim-barcode-two', 'sim-barcode-three'].forEach((id, index) => {
+        const button = document.getElementById(id); const product = samples[index];
+        if (!button) return;
+        if (!product) { button.disabled = true; button.textContent = 'No in-stock item'; return; }
+        const code = index === 1 ? product.sku : product.barcode;
+        button.disabled = false;
+        button.textContent = `${index === 1 ? 'SKU' : 'EAN'} ${code} (${capitalize(product.name)})`;
+        button.onclick = () => simulateHardwareScan(code);
+      });
     }
 
     function renderTouchpad(category) {
@@ -1587,12 +1601,12 @@
       });
     }
 
-    function handleScanSubmit() {
+    async function handleScanSubmit() {
       const raw = document.getElementById('barcode-input').value.trim();
       const qty = parseInt(document.getElementById('scan-qty').value) || 1;
       if (!raw) return;
 
-      const success = scanBarcodeOrSKU(raw, qty);
+      const success = await scanBarcodeOrSKU(raw, qty);
       if (success) {
         document.getElementById('barcode-input').value = '';
         document.getElementById('scan-qty').value = '1';
@@ -1644,11 +1658,10 @@
     }
 
     // Match barcode, SKU, or item name and add immediately to tape
-    function scanBarcodeOrSKU(code, qty = 1) {
+    async function scanBarcodeOrSKU(code, qty = 1) {
       const raw = code.toLowerCase().trim();
       const rawNorm = raw.replace(/\s+/g, '_');
-
-      const found = allProducts.find(p => {
+      let found = allProducts.find(p => {
         const pName = p.name.toLowerCase();
         const pSku = (p.sku || '').toLowerCase();
         const pBarcode = (p.barcode || '').toLowerCase();
@@ -1660,6 +1673,20 @@
           pName.replace(/_/g, ' ') === raw
         );
       });
+
+      // The local cache makes scans instant; the API remains authoritative so
+      // a new product or a barcode edited at another terminal can be scanned.
+      if (!found) {
+        try {
+          const response = await fetch(`/api/items/lookup/${encodeURIComponent(code)}`);
+          const payload = await response.json();
+          if (payload.success) {
+            found = payload.product;
+            const index = allProducts.findIndex(p => p.name === found.name);
+            if (index >= 0) allProducts[index] = found; else allProducts.push(found);
+          }
+        } catch (error) { console.warn('Scanner catalog lookup failed:', error); }
+      }
 
       if (found) {
         addToCart(found.name, qty);
@@ -1701,13 +1728,13 @@
       try {
         const res = await fetch('/api/cart');
         const data = await res.json();
-        renderTape(data.items, data.grand_total);
+        renderTape(data.items, data.grand_total, data.tax, data.final_due);
       } catch (e) {
         console.error(e);
       }
     }
 
-    function renderTape(items, grandTotal) {
+    function renderTape(items, grandTotal, configuredTax = 0, configuredFinalDue = null) {
       const feed = document.getElementById('tape-feed');
       const countEl = document.getElementById('tape-count');
       const subtotalEl = document.getElementById('tape-subtotal');
@@ -1735,8 +1762,8 @@
       }
 
       const totalItems = items.reduce((sum, i) => sum + i.qty, 0);
-      const tax = grandTotal * 0.0825;
-      const finalDue = grandTotal + tax;
+      const tax = Number(configuredTax || 0);
+      const finalDue = Number(configuredFinalDue ?? (grandTotal + tax));
       currentGrandTotal = finalDue;
 
       countEl.textContent = totalItems;
@@ -1978,6 +2005,13 @@
           await loadCart();
           document.getElementById('tender-amt').value = '';
           calculateChange();
+
+          // Low stock notification on cashier terminal
+          if (data.low_stock_alerts && data.low_stock_alerts.length > 0) {
+            data.low_stock_alerts.forEach(alert => {
+              showToast(alert.message, 'warning');
+            });
+          }
         } else {
           playBeep(false);
           showToast(data.message || 'Checkout failed', 'error');
@@ -2063,7 +2097,7 @@
             <strong>₹${d.subtotal.toFixed(2)}</strong>
           </div>
           <div class="receipt-summary-row">
-            <span>Tax (8.25%)</span>
+            <span>GST</span>
             <strong>₹${d.tax.toFixed(2)}</strong>
           </div>
           <div class="receipt-grand-row">
@@ -2235,7 +2269,7 @@
               <td width="130" align="right"><strong>₹${d.subtotal.toFixed(2)}</strong></td>
             </tr>
             <tr>
-              <td colspan="2" align="right" style="color:#555;">Sales Tax (8.25%):</td>
+              <td colspan="2" align="right" style="color:#555;">GST:</td>
               <td align="right"><strong>₹${d.tax.toFixed(2)}</strong></td>
             </tr>
             <tr class="grand-total-row">
@@ -2300,7 +2334,7 @@
 
       txt += dash + '\n';
       txt += 'Subtotal:'.padEnd(30, ' ') + ('₹' + d.subtotal.toFixed(2)).padStart(12, ' ') + '\n';
-      txt += 'Tax (8.25%):'.padEnd(30, ' ') + ('₹' + d.tax.toFixed(2)).padStart(12, ' ') + '\n';
+      txt += 'GST:'.padEnd(30, ' ') + ('₹' + d.tax.toFixed(2)).padStart(12, ' ') + '\n';
       txt += line + '\n';
       txt += 'FINAL BALANCE DUE:'.padEnd(30, ' ') + ('₹' + d.grand.toFixed(2)).padStart(12, ' ') + '\n';
       txt += line + '\n';
@@ -2391,7 +2425,7 @@
           <div class="divider-dashed"></div>
           <table class="totals-table">
             <tr><td>Subtotal:</td><td class="text-right">₹${d.subtotal.toFixed(2)}</td></tr>
-            <tr><td>Tax (8.25%):</td><td class="text-right">₹${d.tax.toFixed(2)}</td></tr>
+            <tr><td>GST:</td><td class="text-right">₹${d.tax.toFixed(2)}</td></tr>
             <tr class="grand-row"><td>TOTAL DUE:</td><td class="text-right">₹${d.grand.toFixed(2)}</td></tr>
             <tr><td>Payment:</td><td class="text-right"><strong>${d.paymentMethod ? d.paymentMethod.toUpperCase() : 'CASH'}</strong></td></tr>
             ${d.paymentMethod === 'Cash' && d.tenderAmount > 0 ? `
@@ -2453,7 +2487,7 @@
         <div class="zreport-row"><span>Total Completed Transactions:</span><strong>${r.transaction_count}</strong></div>
         <div class="zreport-row"><span>Total Product Units Sold:</span><strong>${r.total_items_sold}</strong></div>
         <div class="zreport-row"><span>Net Sales (Pre-Tax):</span><strong>₹${r.net_sales.toFixed(2)}</strong></div>
-        <div class="zreport-row"><span>Sales Tax Collected (8.25%):</span><strong>₹${r.tax_collected.toFixed(2)}</strong></div>
+        <div class="zreport-row"><span>GST Collected (${r.tax_rate}):</span><strong>₹${r.tax_collected.toFixed(2)}</strong></div>
         
         <div class="zreport-double-divider"></div>
         <div class="zreport-row" style="font-size:14px;font-weight:800;color:#006d30;">
@@ -2529,7 +2563,7 @@
           <div class="row"><span>Transactions:</span><span class="bold">${r.transaction_count}</span></div>
           <div class="row"><span>Units Sold:</span><span class="bold">${r.total_items_sold}</span></div>
           <div class="row"><span>Net Sales:</span><span>₹${r.net_sales.toFixed(2)}</span></div>
-          <div class="row"><span>Tax (8.25%):</span><span>₹${r.tax_collected.toFixed(2)}</span></div>
+          <div class="row"><span>GST (${r.tax_rate}):</span><span>₹${r.tax_collected.toFixed(2)}</span></div>
           <div class="double row bold" style="font-size:12px;">
             <span>GROSS TOTAL:</span>
             <span>₹${r.gross_total.toFixed(2)}</span>
@@ -2618,7 +2652,7 @@
       txt += `Total Completed Transactions: ${String(r.transaction_count).padStart(10, ' ')}\n`;
       txt += `Total Product Units Sold:     ${String(r.total_items_sold).padStart(10, ' ')}\n`;
       txt += `Net Sales (Pre-Tax):         ₹${r.net_sales.toFixed(2).padStart(10, ' ')}\n`;
-      txt += `Sales Tax Collected (8.25%): ₹${r.tax_collected.toFixed(2).padStart(10, ' ')}\n`;
+      txt += `GST Collected (${r.tax_rate}): ₹${r.tax_collected.toFixed(2).padStart(10, ' ')}\n`;
       txt += line + '\n';
       txt += `GROSS REVENUE:               ₹${r.gross_total.toFixed(2).padStart(10, ' ')}\n`;
       txt += line + '\n';
@@ -2682,7 +2716,7 @@
           <tr><td>Total Completed Transactions</td><td class='right bold'>${r.transaction_count}</td></tr>
           <tr><td>Total Product Units Sold</td><td class='right bold'>${r.total_items_sold}</td></tr>
           <tr><td>Net Sales (Pre-Tax)</td><td class='right'>₹${r.net_sales.toFixed(2)}</td></tr>
-          <tr><td>Sales Tax Collected (${r.tax_rate || '8.25%'})</td><td class='right'>₹${r.tax_collected.toFixed(2)}</td></tr>
+          <tr><td>GST Collected (${r.tax_rate || 'configured rate'})</td><td class='right'>₹${r.tax_collected.toFixed(2)}</td></tr>
           <tr class='highlight'><td>GROSS REVENUE</td><td class='right'>₹${r.gross_total.toFixed(2)}</td></tr>
         </table>
 

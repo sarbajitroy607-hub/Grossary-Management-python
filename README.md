@@ -45,6 +45,14 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **Staff Administration**: Create new cashier or admin accounts and update passwords.
 - **Sales Analytics**: Full transaction log showing date, session, payment method, customer details, and line totals.
 
+### 6. 🔔 Advanced Low Stock Notification System
+- **Live Inventory Telemetry**: Automatic detection of products below safety thresholds (`stock <= min_stock`), categorizing into **CRITICAL** (depleted, stock = 0) and **WARNING** (low stock).
+- **Interactive Notification Bell & Badge**: Real-time counter badge in the admin navigation header displaying active alerts.
+- **Actionable Low-Stock Drawer**: Complete breakdown of item shortages, safety thresholds, and recommended replenishment quantities (`suggested_reorder`).
+- **1-Click Quick Restock**: Instant restocking directly from notification alerts (`POST /api/admin/product/quick_restock`) with automated inventory movement audit logging.
+- **POS Terminal Checkout Warnings**: Real-time warning toasts dispatched to cashier terminals whenever a sale causes a product to breach its safety threshold.
+- **Clickable Dashboard KPI Filtering**: 1-click filtering by clicking "Low Stock Warning" or "Depleted" KPI cards to isolate impacted catalog items.
+
 ---
 
 ## 📁 Project Structure
@@ -54,7 +62,7 @@ Grossary-Management-python-main/
 ├── app.py                  # Core Flask web application & API routing
 ├── database.py             # SQLAlchemy models, SQLite configuration & CRUD functions
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 14-test automated suite
+├── test_system.py          # Comprehensive 19-test automated suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── products.csv        # Legacy/migration product catalog
@@ -117,7 +125,7 @@ A full automated test suite is provided to verify all core features:
 python test_system.py
 ```
 
-### Test Coverage (14 Comprehensive Tests)
+### Test Coverage (19 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -132,6 +140,11 @@ python test_system.py
 12. `test_12_persistent_shopping_cart`: Verifies SQLite persistent cart storage, guest-to-customer login merge, and cross-session restoration.
 13. `test_13_complete_product_crud`: Full CRUD lifecycle testing (Create with validation, Read single/all, Update price/stock/rename, Delete with cart cleanup, RBAC enforcement).
 14. `test_14_transaction_safe_inventory_and_atomic_checkout`: Verifies ACID atomic stock reservations, overselling prevention, rollback safety, and atomic checkout.
+15. `test_15_generated_ean13_and_scanner_lookup`: Verifies EAN-13 barcode generation, checksum validation, and scanner API lookup.
+16. `test_16_supplier_management`: Tests supplier creation, contact details, product linkage, and catalog queries.
+17. `test_17_purchase_order_partial_receipt`: Validates purchase order workflows, item receipt reconciliation, and automatic inventory adjustment.
+18. `test_18_stock_movement_history_filters`: Verifies immutable inventory audit movement logging, filter queries, and historical transaction tracing.
+19. `test_19_low_stock_notification_and_quick_restock`: Verifies real-time low-stock and depletion alert detection, telemetry calculation, 1-click quick restock with audit logging, and checkout warning alerts.
 
 ---
 

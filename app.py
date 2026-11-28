@@ -1,11 +1,16 @@
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for
-from functools import wraps
-from datetime import timedelta
 import os
+import sys
 import uuid
+from datetime import timedelta
+from functools import wraps
+from flask import Flask, render_template, request, jsonify, session, redirect, url_for
+
+BASE_DIR = os.path.dirname(os.path.abspath(__file__))
+if BASE_DIR not in sys.path:
+    sys.path.insert(0, BASE_DIR)
 
 from database import (
-    init_db, get_all_products, get_product,
+    init_db, get_all_products, get_product, get_product_by_code,
     update_stock, add_product, record_sale, get_sales_history, get_z_report,
     close_db_session, register_customer, authenticate_customer,
     get_customer_by_id, get_customer_by_email, get_customer_orders,
@@ -14,10 +19,17 @@ from database import (
     get_cart_db, add_to_cart_db, remove_from_cart_db, clear_cart_db, merge_cart_on_login,
     create_product, update_product, delete_product,
     reserve_stock_and_add_to_cart, release_stock_and_remove_from_cart,
-    release_stock_and_clear_cart, atomic_checkout
+    release_stock_and_clear_cart, atomic_checkout, get_inventory_movements,
+    get_dashboard_metrics, get_suppliers, save_supplier, deactivate_supplier,
+    get_purchase_orders, create_purchase_order, receive_purchase_order,
+    get_low_stock_alerts, quick_restock_product
 )
 
-app = Flask(__name__)
+app = Flask(
+    __name__,
+    template_folder=os.path.join(BASE_DIR, "templates"),
+    static_folder=os.path.join(BASE_DIR, "static")
+)
 app.secret_key = os.environ.get('SECRET_KEY', 'kiryana_store_secret_key_2024')
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
@@ -92,15 +104,9 @@ def api_items():
     products = get_all_products()
     items = []
     for i, p in enumerate(products, 1):
-        name = p["name"]
-        items.append({
-            "name": name,
-            "price": p["price"],
-            "stock": p["stock"],
-            "category": p.get("category", "General"),
-            "sku": f"GP-{name[:3].upper()}",
-            "barcode": f"890{i:05d}"
-        })
+        item = dict(p)
+        item["sku"] = item.get("sku") or f"GP-{i:05d}"
+        items.append(item)
     return jsonify(items)
 
 
@@ -112,6 +118,15 @@ def api_get_item(item_name):
     return jsonify({"success": True, "product": prod})
 
 
+@app.route("/api/items/lookup/<code>")
+def api_lookup_item(code):
+    """Scanner-safe lookup by EAN/UPC, SKU, or exact product name."""
+    product = get_product_by_code(code)
+    if not product:
+        return jsonify({"success": False, "message": "Barcode or SKU is not in the active catalog."}), 404
+    return jsonify({"success": True, "product": product})
+
+
 @app.route("/api/cart")
 def api_cart():
     cart, _ = get_cart()
@@ -120,7 +135,11 @@ def api_cart():
         prod = get_product(name)
         price = prod["price"] if prod else 0
         items.append({"name": name, "qty": qty, "price": price, "total": price * qty})
-    return jsonify({"items": items, "grand_total": sum(i["total"] for i in items)})
+    subtotal = round(sum(i["total"] for i in items), 2)
+    gst_bps = int(os.environ.get("GST_RATE_BPS", "0"))
+    tax = round(subtotal * gst_bps / 10000, 2)
+    return jsonify({"items": items, "grand_total": subtotal, "tax": tax,
+                    "final_due": round(subtotal + tax, 2), "tax_rate_bps": gst_bps})
 
 
 @app.route("/api/cart/add", methods=["POST"])
@@ -276,7 +295,10 @@ def api_admin_stock():
 
     if not get_product(item):
         return jsonify({"success": False, "message": f"'{item}' does not exist."}), 404
-    update_stock(item, qty)
+    if qty < 0:
+        return jsonify({"success": False, "message": "Stock cannot be negative."}), 400
+    if not update_stock(item, qty, data.get("reason", "Manual stock adjustment"), data.get("reference", "")):
+        return jsonify({"success": False, "message": "Unable to update stock."}), 400
     return jsonify({"success": True, "message": f"Stock for '{item.capitalize()}' updated to {qty}."})
 
 
@@ -294,8 +316,15 @@ def api_admin_add_item():
     if not item:
         return jsonify({"success": False, "message": "Item name required."}), 400
 
-    add_product(item, price, qty, category)
-    return jsonify({"success": True, "message": f"'{item.capitalize()}' added to store!"})
+    # This older endpoint historically acted as an add-or-update shortcut.
+    # Keep that contract; the strict /product/create endpoint rejects duplicates.
+    if get_product(item):
+        updated = update_product(item, price=price, stock=qty, category=category)
+        return jsonify(updated), (200 if updated.get("success") else 400)
+    result = create_product(item, price, qty, category, data.get("sku"), data.get("barcode"),
+                            data.get("purchase_cost", 0), data.get("min_stock", 3),
+                            data.get("expiry_date"), data.get("image_url"))
+    return jsonify(result), (200 if result.get("success") else 400)
 
 
 @app.route("/api/admin/product/create", methods=["POST"])
@@ -307,7 +336,9 @@ def api_admin_product_create():
     price = data.get("price", 0)
     stock = data.get("stock") if "stock" in data else data.get("qty", 0)
     category = data.get("category", "General")
-    result = create_product(name, price, stock, category)
+    result = create_product(name, price, stock, category, data.get("sku"), data.get("barcode"),
+                            data.get("purchase_cost", 0), data.get("min_stock", 3),
+                            data.get("expiry_date"), data.get("image_url"))
     status_code = 201 if result.get("success") else 400
     return jsonify(result), status_code
 
@@ -332,7 +363,9 @@ def api_admin_product_update(item_name=None):
         new_name=new_name,
         price=price,
         stock=stock,
-        category=category
+        category=category,
+        sku=data.get("sku"), barcode=data.get("barcode"), purchase_cost=data.get("purchase_cost"),
+        min_stock=data.get("min_stock"), expiry_date=data.get("expiry_date"), image_url=data.get("image_url")
     )
     status_code = 200 if result.get("success") else (404 if "not found" in result.get("message", "").lower() else 400)
     return jsonify(result), status_code
@@ -358,6 +391,69 @@ def api_admin_product_delete(item_name=None):
 def api_admin_sales():
     """Bonus endpoint: recent sales history."""
     return jsonify(get_sales_history())
+
+
+@app.route("/api/admin/dashboard")
+@admin_required
+def api_admin_dashboard():
+    return jsonify({"success": True, "dashboard": get_dashboard_metrics()})
+
+
+@app.route("/api/admin/inventory/movements")
+@admin_required
+def api_admin_inventory_movements():
+    return jsonify({"success": True, "movements": get_inventory_movements(
+        request.args.get("limit", 100), request.args.get("product"), request.args.get("direction"))})
+
+
+@app.route("/api/admin/suppliers", methods=["GET", "POST"])
+@app.route("/api/admin/suppliers/<int:supplier_id>", methods=["PUT", "DELETE"])
+@admin_required
+def api_admin_suppliers(supplier_id=None):
+    if request.method == "GET":
+        return jsonify({"success": True, "suppliers": get_suppliers()})
+    if request.method == "DELETE":
+        result = deactivate_supplier(supplier_id)
+        return jsonify(result), (200 if result.get("success") else 404)
+    result = save_supplier(request.json or {}, supplier_id)
+    return jsonify(result), (200 if supplier_id and result.get("success") else 201 if result.get("success") else 400)
+
+
+@app.route("/api/admin/purchase-orders", methods=["GET", "POST"])
+@app.route("/api/admin/purchase-orders/<int:order_id>/receive", methods=["POST"])
+@admin_required
+def api_admin_purchase_orders(order_id=None):
+    if request.method == "GET":
+        return jsonify({"success": True, "orders": get_purchase_orders()})
+    data = request.json or {}
+    if order_id is not None:
+        result = receive_purchase_order(order_id, data.get("receipts", []))
+        return jsonify(result), (200 if result.get("success") else 400)
+    result = create_purchase_order(data.get("supplier_id"), data.get("lines", []), data.get("notes", ""))
+    return jsonify(result), (201 if result.get("success") else 400)
+
+
+# ── Low Stock Notification & Alert API ───────────────────────────────
+@app.route("/api/admin/low_stock_alerts")
+@app.route("/api/inventory/low_stock_alerts")
+@cashier_required
+def api_low_stock_alerts():
+    """Retrieve detailed low stock and out-of-stock telemetry with reorder suggestions."""
+    alerts_data = get_low_stock_alerts()
+    return jsonify(alerts_data)
+
+
+@app.route("/api/admin/product/quick_restock", methods=["POST"])
+@admin_required
+def api_admin_quick_restock():
+    """1-Click quick restock endpoint for products flagged by low stock alerts."""
+    data = request.json or {}
+    item_name = data.get("name") or data.get("item")
+    qty = data.get("qty", 10)
+    ref = data.get("reference", "Quick Alert Restock")
+    result = quick_restock_product(item_name, qty, reference=ref)
+    status_code = 200 if result.get("success") else 400
+    return jsonify(result), status_code
 
 
 # ── Customer Auth API ────────────────────────────────────────────────

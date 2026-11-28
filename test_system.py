@@ -582,26 +582,27 @@ class TestDatabaseAndAPI(unittest.TestCase):
         # Isolated test client
         client = app.test_client()
 
-        # 1. Atomic reserve: add 4 items
+        # 1. Adding to a cart must not deduct saleable stock. Stock is verified
+        # again and decremented only by the checkout transaction.
         res1 = client.post("/api/cart/add", json={"item": item, "qty": 4})
         self.assertEqual(res1.status_code, 200)
         prod = database.get_product(item)
-        self.assertEqual(prod["stock"], 6)
+        self.assertEqual(prod["stock"], 10)
 
-        # 2. Oversell attempt: try to add 7 when only 6 remain
+        # 2. Oversell attempt: cart's accumulated 4 plus 7 exceeds 10
         res2 = client.post("/api/cart/add", json={"item": item, "qty": 7})
         self.assertEqual(res2.status_code, 400)
-        self.assertIn("Only 6 units in stock", res2.get_json()["message"])
-        # Verify stock remained at 6 and was NOT corrupted
+        self.assertIn("Only 10 units in stock", res2.get_json()["message"])
+        # Verify stock remained unchanged and was NOT corrupted
         prod = database.get_product(item)
-        self.assertEqual(prod["stock"], 6)
+        self.assertEqual(prod["stock"], 10)
 
         # 3. Partial remove: remove 2 items from cart
         res3 = client.post("/api/cart/remove", json={"item": item, "qty": 2})
         self.assertEqual(res3.status_code, 200)
-        # Stock restored from 6 to 8
+        # Stock is still unchanged after cart removal
         prod = database.get_product(item)
-        self.assertEqual(prod["stock"], 8)
+        self.assertEqual(prod["stock"], 10)
 
         # 4. Atomic Checkout
         checkout_res = client.post("/api/checkout", json={
@@ -618,9 +619,143 @@ class TestDatabaseAndAPI(unittest.TestCase):
         cart_res = client.get("/api/cart")
         self.assertEqual(len(cart_res.get_json()["items"]), 0)
 
-        # Final stock in DB remains 8 (10 initial - 2 purchased)
+        # Final stock is decremented only for the 2 purchased units.
         final_prod = database.get_product(item)
         self.assertEqual(final_prod["stock"], 8)
+
+    def test_15_generated_ean13_and_scanner_lookup(self):
+        """Every catalog item gets a valid EAN-13 and the scanner lookup resolves it."""
+        product = self.client.get("/api/items").get_json()[0]
+        barcode = product["barcode"]
+        self.assertEqual(len(barcode), 13)
+        self.assertTrue(barcode.isdigit())
+        body = barcode[:-1]
+        check = (10 - sum((3 if i % 2 else 1) * int(d) for i, d in enumerate(body)) % 10) % 10
+        self.assertEqual(int(barcode[-1]), check)
+
+        response = self.client.get(f"/api/items/lookup/{barcode}")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["success"])
+        self.assertEqual(response.get_json()["product"]["name"], product["name"])
+
+    def test_16_supplier_management(self):
+        """Supplier create, edit, deactivate and RBAC behaviour."""
+        unique = f"Supplier {datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        self.assertEqual(self.client.get("/api/admin/suppliers").status_code, 403)
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        create = self.client.post("/api/admin/suppliers", json={
+            "name": unique, "contact_name": "Ravi Kumar", "email": "orders@example.com",
+            "phone": "9876543210", "address": "Pune warehouse"
+        })
+        self.assertEqual(create.status_code, 201)
+        supplier_id = create.get_json()["supplier"]["id"]
+        edit = self.client.put(f"/api/admin/suppliers/{supplier_id}", json={"name": unique, "phone": "9123456789"})
+        self.assertEqual(edit.status_code, 200)
+        self.assertEqual(edit.get_json()["supplier"]["phone"], "9123456789")
+        self.assertEqual(self.client.delete(f"/api/admin/suppliers/{supplier_id}").status_code, 200)
+        listed = self.client.get("/api/admin/suppliers").get_json()["suppliers"]
+        self.assertFalse(next(s for s in listed if s["id"] == supplier_id)["is_active"])
+
+    def test_17_purchase_order_partial_receipt(self):
+        """Stock increases only by the quantities physically received on a PO."""
+        unique = f"PO Supplier {datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        supplier = self.client.post("/api/admin/suppliers", json={"name": unique}).get_json()["supplier"]
+        before = database.get_product("rice")["stock"]
+        created = self.client.post("/api/admin/purchase-orders", json={"supplier_id": supplier["id"], "lines": [{"product_name": "rice", "ordered_qty": 5, "unit_cost": 42.5}]})
+        self.assertEqual(created.status_code, 201)
+        order = created.get_json()["order"]
+        self.assertEqual(database.get_product("rice")["stock"], before)
+        line = order["lines"][0]
+        received = self.client.post(f"/api/admin/purchase-orders/{order['id']}/receive", json={"receipts": [{"line_id": line["id"], "received_qty": 2}]})
+        self.assertEqual(received.status_code, 200)
+        self.assertEqual(database.get_product("rice")["stock"], before + 2)
+        order_after = next(o for o in self.client.get("/api/admin/purchase-orders").get_json()["orders"] if o["id"] == order["id"])
+        self.assertEqual(order_after["status"], "partial")
+
+    def test_18_stock_movement_history_filters(self):
+        """Inventory history exposes auditable stock-in and stock-out filters to admins."""
+        self.assertEqual(self.client.get("/api/admin/inventory/movements").status_code, 403)
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        database.update_stock("rice", 30, reason="History test")
+        incoming = self.client.get("/api/admin/inventory/movements?product=rice&direction=in").get_json()["movements"]
+        self.assertTrue(incoming)
+        self.assertTrue(all(m["quantity_delta"] > 0 for m in incoming))
+        self.assertTrue(any(m["reason"] == "History test" for m in incoming))
+
+    def test_19_low_stock_notification_and_quick_restock(self):
+        """Test low stock notification calculations, alert API, checkout triggers, and 1-click quick restock."""
+        unique_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
+        low_item = f"low_item_{unique_id}"
+        depleted_item = f"out_item_{unique_id}"
+
+        # 1. Database seed: one low-stock item and one depleted item
+        database.create_product(name=low_item, price=60.0, stock=2, category="Staples", min_stock=5)
+        database.create_product(name=depleted_item, price=45.0, stock=0, category="Staples", min_stock=4)
+
+        alerts_summary = database.get_low_stock_alerts()
+        self.assertTrue(alerts_summary["success"])
+        self.assertGreaterEqual(alerts_summary["critical_count"], 1)
+        self.assertGreaterEqual(alerts_summary["total_alerts"], 2)
+
+        depleted_alert = next((a for a in alerts_summary["alerts"] if a["name"] == depleted_item), None)
+        self.assertIsNotNone(depleted_alert)
+        self.assertEqual(depleted_alert["urgency"], "CRITICAL")
+        self.assertTrue(depleted_alert["is_depleted"])
+        self.assertEqual(depleted_alert["shortage"], 4)
+
+        low_alert = next((a for a in alerts_summary["alerts"] if a["name"] == low_item), None)
+        self.assertIsNotNone(low_alert)
+        self.assertEqual(low_alert["stock"], 2)
+        self.assertEqual(low_alert["min_stock"], 5)
+        self.assertEqual(low_alert["shortage"], 3)
+        self.assertGreaterEqual(low_alert["suggested_reorder"], 8)
+
+        # 2. API RBAC & Endpoint Verification
+        self.assertEqual(self.client.get("/api/admin/low_stock_alerts").status_code, 403)
+
+        # Cashier can access low-stock telemetry
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        res_cashier = self.client.get("/api/admin/low_stock_alerts")
+        self.assertEqual(res_cashier.status_code, 200)
+        self.assertIn("alerts", res_cashier.get_json())
+        self.client.post("/api/admin/logout")
+
+        # Admin access & Quick Restock
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        res_admin = self.client.get("/api/admin/low_stock_alerts")
+        self.assertEqual(res_admin.status_code, 200)
+
+        # 3. 1-Click Quick Restock
+        restock_res = self.client.post("/api/admin/product/quick_restock", json={
+            "name": low_item,
+            "qty": 20,
+            "reference": "Automated Alert PO"
+        })
+        self.assertEqual(restock_res.status_code, 200)
+        self.assertTrue(restock_res.get_json()["success"])
+
+        # Check stock increased from 2 to 22
+        refreshed = database.get_product(low_item)
+        self.assertEqual(refreshed["stock"], 22)
+
+        # Verify low_item is no longer in active alerts
+        new_alerts = database.get_low_stock_alerts()["alerts"]
+        self.assertFalse(any(a["name"] == low_item for a in new_alerts))
+
+        # 4. Checkout trigger alert verification
+        # Create item with stock=4, min_stock=3
+        trigger_item = f"trigger_item_{unique_id}"
+        database.create_product(name=trigger_item, price=25.0, stock=4, category="Staples", min_stock=3)
+
+        # Isolated guest client adds 2 to cart (remaining will be 2 <= min_stock of 3)
+        guest = app.test_client()
+        guest.post("/api/cart/add", json={"item": trigger_item, "qty": 2})
+        checkout_res = guest.post("/api/checkout", json={"payment_method": "Cash", "tender_amount": 100.0})
+        self.assertEqual(checkout_res.status_code, 200)
+        checkout_data = checkout_res.get_json()
+        self.assertIn("low_stock_alerts", checkout_data)
+        self.assertTrue(any(a["name"] == trigger_item for a in checkout_data["low_stock_alerts"]))
 
 
 if __name__ == "__main__":

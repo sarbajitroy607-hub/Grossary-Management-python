@@ -152,6 +152,13 @@
         <span class="status-dot"></span>
         Store Open · POS Online
       </div>
+      <div class="notification-wrapper" style="position:relative;margin-right:2px;">
+        <button class="btn btn-sm btn-secondary" id="low-stock-bell" onclick="toggleAlertDrawer()" title="Low Stock Alerts" style="position:relative;padding:6px 10px;background:rgba(255,255,255,0.85);border-color:#d5e8da;display:flex;align-items:center;gap:4px;">
+          <span class="material-icons" style="font-size:18px;color:#d97706;">notifications</span>
+          <span style="font-size:11px;font-weight:700;color:#92400e;">Alerts</span>
+          <span id="notification-badge" class="badge-count hidden" style="position:absolute;top:-5px;right:-5px;background:#ef4444;color:white;font-size:10px;font-weight:800;border-radius:10px;padding:1px 6px;border:2px solid white;animation:pulse 2s infinite;">0</span>
+        </button>
+      </div>
       <div class="user-chip">
         <div class="user-info">
           <div class="user-name">Admin</div>
@@ -178,6 +185,9 @@
         </a>
         <a href="/user" class="nav-link">
           <span class="material-icons">point_of_sale</span> Checkout &amp; Register POS
+        </a>
+        <a href="#supplier-management" class="nav-link" onclick="document.getElementById('supplier-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">local_shipping</span> Suppliers &amp; Purchasing
         </a>
       </nav>
     </div>
@@ -216,16 +226,38 @@
             </p>
           </div>
           <div style="display:flex;gap:var(--space-sm);">
-            <button class="btn btn-secondary btn-sm">
+            <button class="btn btn-secondary btn-sm" onclick="showAuditLog()">
               <span class="material-icons">history</span> Stock Audit Log
             </button>
-            <button class="btn btn-secondary btn-sm">
+            <button class="btn btn-secondary btn-sm" onclick="exportInventoryCsv()">
               <span class="material-icons">upload_file</span> Bulk CSV Import
             </button>
             <button class="btn btn-primary" onclick="openAddModal()">
               <span class="material-icons">add_circle</span> Add New Product
             </button>
           </div>
+        </div>
+      </div>
+
+      <div class="side-card mb-lg" id="sales-summary-card">
+        <div class="side-card-header"><div><div class="side-card-title">Live business summary</div><div style="font-size:11px;color:var(--outline);">Calculated from completed database sales</div></div><button class="btn btn-secondary btn-sm" onclick="loadDashboard()"><span class="material-icons">refresh</span> Refresh</button></div>
+        <div class="side-card-body" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;"><div><div class="kpi-label">Revenue</div><strong id="sales-revenue">—</strong></div><div><div class="kpi-label">Orders</div><strong id="sales-orders">—</strong></div><div><div class="kpi-label">Customers</div><strong id="sales-customers">—</strong></div><div><div class="kpi-label">Est. gross profit</div><strong id="sales-profit">—</strong></div></div>
+      </div>
+
+      <!-- Low Stock Alert Banner -->
+      <div id="low-stock-banner" class="alert-banner hidden" style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:12px 18px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 2px 8px rgba(245,158,11,0.08);">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div style="width:36px;height:36px;border-radius:8px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;">
+            <span class="material-icons" style="font-size:20px;">warning_amber</span>
+          </div>
+          <div>
+            <div style="font-size:13px;font-weight:700;color:#92400e;" id="banner-title">Low Stock Warning: Critical Items Detected</div>
+            <div style="font-size:11px;color:#b45309;" id="banner-sub">Products have breached safety reorder thresholds. Restock immediately to prevent stockouts.</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm" style="background:#d97706;color:white;border:none;font-size:11px;font-weight:700;cursor:pointer;padding:6px 12px;border-radius:8px;" onclick="toggleAlertDrawer()">View Alerts (<span id="banner-count">0</span>)</button>
+          <button class="btn btn-sm btn-secondary" style="font-size:11px;cursor:pointer;" onclick="filterTableQuick('low')">Filter Catalog</button>
         </div>
       </div>
 
@@ -241,7 +273,7 @@
           <div class="kpi-value" id="kpi-total">—</div>
           <div class="kpi-sub" id="kpi-total-sub">Loading…</div>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card" onclick="filterTableQuick('low')" style="cursor:pointer;transition:transform .15s ease;" title="Click to filter low stock items">
           <div class="kpi-top">
             <div class="kpi-label">Low Stock Warning</div>
             <div class="kpi-icon" style="background:var(--warning-container);color:var(--warning);">
@@ -249,9 +281,9 @@
             </div>
           </div>
           <div class="kpi-value value-warning" id="kpi-low">—</div>
-          <div class="kpi-sub">Requires PO Dispatch</div>
+          <div class="kpi-sub">Click to filter table ➔</div>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card" onclick="filterTableQuick('out')" style="cursor:pointer;transition:transform .15s ease;" title="Click to filter depleted items">
           <div class="kpi-top">
             <div class="kpi-label">Depleted / Stockout</div>
             <div class="kpi-icon" style="background:var(--error-container);color:var(--error);">
@@ -259,7 +291,7 @@
             </div>
           </div>
           <div class="kpi-value value-error" id="kpi-out">—</div>
-          <div class="kpi-sub">Active Store Disruptions</div>
+          <div class="kpi-sub">Click to filter table ➔</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
@@ -443,6 +475,25 @@
         </div>
       </div>
 
+      <section class="table-card mb-lg" id="stock-history" style="margin-top:var(--space-lg);">
+        <div class="table-header"><div><div class="table-title">Stock In / Stock Out History</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Immutable operational trail for receiving, sales, and adjustments</div></div><button class="btn btn-secondary btn-sm" onclick="loadStockHistory()"><span class="material-icons">refresh</span> Refresh</button></div>
+        <div style="display:flex;gap:10px;padding:0 var(--space-lg) var(--space-md);flex-wrap:wrap;"><select class="form-input form-select" id="history-product" onchange="loadStockHistory()" style="width:auto;min-width:190px;"><option value="">All products</option></select><select class="form-input form-select" id="history-direction" onchange="loadStockHistory()" style="width:auto;"><option value="">All movements</option><option value="in">Stock in</option><option value="out">Stock out</option></select></div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Date &amp; Time</th><th>Product</th><th>Direction</th><th>Quantity</th><th>Stock After</th><th>Reason</th><th>Reference</th></tr></thead><tbody id="stock-history-body"><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">Loading stock history…</td></tr></tbody></table></div>
+      </section>
+
+      <section class="table-card mb-lg" id="supplier-management" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div><div class="table-title">Supplier Management</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Maintain approved vendors and receiving contacts</div></div>
+          <div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="loadSuppliers()"><span class="material-icons">refresh</span> Refresh</button><button class="btn btn-primary btn-sm" onclick="openSupplierModal()"><span class="material-icons">add</span> Add Supplier</button></div>
+        </div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Supplier</th><th>Contact</th><th>Phone</th><th>Email</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody id="supplier-body"><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">Loading supplier registry…</td></tr></tbody></table></div>
+      </section>
+
+      <section class="table-card mb-lg" id="purchase-orders">
+        <div class="table-header"><div><div class="table-title">Purchase Orders &amp; Receiving</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Stock increases only when received quantities are confirmed</div></div><button class="btn btn-primary btn-sm" onclick="openPurchaseOrderModal()"><span class="material-icons">post_add</span> Create PO</button></div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Lines / Progress</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody id="purchase-order-body"><tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">Loading purchase orders…</td></tr></tbody></table></div>
+      </section>
+
     </div>
   </div>
 
@@ -565,13 +616,56 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="supplier-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeSupplierModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;"><div style="width:42px;height:42px;border-radius:10px;background:#e8f5ec;display:flex;align-items:center;justify-content:center;"><span class="material-icons" style="color:var(--primary);font-size:22px;">local_shipping</span></div><div><div class="modal-title" id="supplier-modal-title" style="margin-bottom:0;">Add Supplier</div><div style="font-size:12px;color:var(--outline);">Approved vendor and purchasing contact</div></div></div>
+      <input type="hidden" id="supplier-id"/>
+      <div style="display:flex;flex-direction:column;gap:13px;">
+        <div class="form-group"><label class="form-label">Supplier / Company Name <span style="color:var(--error);">*</span></label><input class="form-input" id="supplier-name" maxlength="120" placeholder="e.g., FreshFields Distributors"/></div>
+        <div class="form-group"><label class="form-label">Contact Person</label><input class="form-input" id="supplier-contact" maxlength="100" placeholder="Receiving or sales contact"/></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Phone</label><input class="form-input" id="supplier-phone" type="tel" maxlength="30" placeholder="+91 98765 43210"/></div><div class="form-group"><label class="form-label">Email</label><input class="form-input" id="supplier-email" type="email" maxlength="120" placeholder="orders@supplier.com"/></div></div>
+        <div class="form-group"><label class="form-label">Business Address</label><textarea class="form-input" id="supplier-address" rows="2" maxlength="255" placeholder="Warehouse, street, city"></textarea></div>
+        <div id="supplier-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full btn-lg" id="supplier-save-btn" onclick="saveSupplier()"><span class="material-icons">save</span> Save Supplier</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="purchase-order-modal"><div class="modal"><button class="modal-close" onclick="closePurchaseOrderModal()"><span class="material-icons" style="font-size:18px;">close</span></button><div class="modal-title">Create Purchase Order</div><p style="font-size:12px;color:var(--outline);margin:4px 0 16px;">Create an order; inventory remains unchanged until receiving.</p><div style="display:flex;flex-direction:column;gap:13px;"><div class="form-group"><label class="form-label">Supplier</label><select class="form-input form-select" id="po-supplier"></select></div><div class="form-group"><label class="form-label">Product</label><select class="form-input form-select" id="po-product"></select></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Ordered Quantity</label><input class="form-input" id="po-qty" type="number" min="1" value="1"/></div><div class="form-group"><label class="form-label">Unit Cost (₹)</label><input class="form-input" id="po-cost" type="number" min="0" step="0.01" value="0"/></div></div><div class="form-group"><label class="form-label">Notes</label><input class="form-input" id="po-notes" maxlength="255" placeholder="Optional supplier reference"/></div><div id="po-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div><button class="btn btn-primary btn-full" onclick="createPurchaseOrder()"><span class="material-icons">post_add</span> Create Purchase Order</button></div></div></div>
+
+  <!-- ═══ LOW STOCK NOTIFICATION DRAWER / MODAL ═══ -->
+  <div class="modal-overlay" id="alert-drawer-modal">
+    <div class="modal" style="max-width:580px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:38px;height:38px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;">
+            <span class="material-icons" style="font-size:22px;">notifications_active</span>
+          </div>
+          <div>
+            <div class="modal-title" style="margin-bottom:2px;font-size:16px;">Low Stock &amp; Depletion Alerts</div>
+            <div style="font-size:11px;color:var(--outline);"><span id="drawer-alert-count">0</span> items below safety threshold</div>
+          </div>
+        </div>
+        <button class="modal-close" onclick="toggleAlertDrawer()" style="position:static;"><span class="material-icons" style="font-size:18px;">close</span></button>
+      </div>
+
+      <div id="drawer-alerts-list" style="flex:1;overflow-y:auto;padding-right:4px;display:flex;flex-direction:column;gap:10px;">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:11px;color:var(--outline);"><span class="badge-dot badge-dot-error" style="display:inline-block;margin-right:4px;"></span>Live Telemetry Monitoring</span>
+        <button class="btn btn-secondary btn-sm" onclick="toggleAlertDrawer()">Close</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast container -->
   <div class="toast-container" id="toast-container"></div>
 
   <script>
     const EMOJI_MAP = { rice:'🌾', wheat:'🌿', flour:'🍞', oil:'🫙', daal:'🫘', soap:'🧼', surf:'🧺' };
-    const CAT_MAP = { rice:'Staples', wheat:'Staples', flour:'Staples', daal:'Staples', oil:'Oils', soap:'Cleaning', surf:'Cleaning' };
-    const MIN_THRESHOLD = 3;
     const SKU_MAP = {};
 
     let allItems = [];
@@ -590,14 +684,21 @@
           SKU_MAP[item.name] = `SKU-${(i+1080)}`;
         }
       });
+      const historyProduct = document.getElementById('history-product');
+      if (historyProduct) {
+        const selected = historyProduct.value;
+        historyProduct.innerHTML = '<option value="">All products</option>' + allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+        historyProduct.value = selected;
+      }
       updateKPIs();
       filterTable();
+      fetchLowStockAlerts();
     }
 
     /* ── KPI update ── */
     function updateKPIs() {
       const total = allItems.length;
-      const low = allItems.filter(i => i.stock > 0 && i.stock <= MIN_THRESHOLD).length;
+      const low = allItems.filter(i => i.stock > 0 && i.stock <= Number(i.min_stock ?? 3)).length;
       const out = allItems.filter(i => i.stock === 0).length;
       const value = allItems.reduce((s, i) => s + i.stock * i.price, 0);
 
@@ -617,7 +718,7 @@
 
       filteredItems = allItems.filter(item => {
         const matchQ = !q || item.name.includes(q) || (SKU_MAP[item.name]||'').toLowerCase().includes(q);
-        const matchCat = !cat || (CAT_MAP[item.name]||'Other') === cat;
+        const matchCat = !cat || (item.category || 'General') === cat;
         const st = getStatus(item);
         const matchStatus = !status || st === status;
         return matchQ && matchCat && matchStatus;
@@ -628,7 +729,7 @@
 
     function getStatus(item) {
       if (item.stock === 0) return 'out';
-      if (item.stock <= MIN_THRESHOLD) return 'low';
+      if (item.stock <= Number(item.min_stock ?? 3)) return 'low';
       return 'ok';
     }
 
@@ -659,7 +760,7 @@
         const stBadges = { ok:'badge-success', low:'badge-warning', out:'badge-error' };
         const emoji = EMOJI_MAP[item.name] || '🛒';
         const sku = SKU_MAP[item.name] || '—';
-        const cat = CAT_MAP[item.name] || 'Other';
+        const cat = item.category || 'General';
         const stockClass = { ok:'ok', low:'low', out:'out' }[st];
         const restockDates = { rice:'Today, 06:15 AM', wheat:'Yesterday, 10:00 AM', flour:'Yesterday, 04:30 AM', oil:'2 days ago', daal:'Oct 28, 08:00 AM', soap:'Oct 27, 02:20 PM', surf:'Oct 26, 09:00 AM' };
 
@@ -669,14 +770,14 @@
               <div class="prod-thumb">${emoji}</div>
               <div>
                 <div class="prod-name">${capitalize(item.name)}</div>
-                <div class="prod-sku">${sku} · PLU #${4000+allItems.indexOf(item)}</div>
+                <div class="prod-sku">${sku} · EAN ${item.barcode || 'Pending'} · PLU #${4000+allItems.indexOf(item)}</div>
               </div>
             </div>
           </td>
           <td><span class="badge badge-neutral">${cat}</span></td>
           <td style="font-weight:700;">₹${item.price.toFixed(2)}<span style="font-size:10px;font-weight:500;color:var(--outline);">/unit</span></td>
           <td><span class="stock-num ${stockClass}">${item.stock}</span></td>
-          <td style="color:var(--outline);font-size:12px;">${MIN_THRESHOLD}</td>
+          <td style="color:var(--outline);font-size:12px;">${item.min_stock ?? 3}</td>
           <td><span class="badge ${stBadges[st]}"><span class="badge-dot badge-dot-${st==='ok'?'success':st==='low'?'warning':'error'}"></span>${stLabels[st]}</span></td>
           <td style="font-size:11px;color:var(--outline);">${restockDates[item.name]||'N/A'}</td>
           <td>
@@ -753,7 +854,7 @@
 
       const res = await fetch('/api/admin/stock', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({item: selectedItem, qty})
+        body: JSON.stringify({item: selectedItem, qty, reason: document.getElementById('adj-reason').value, reference: document.getElementById('adj-memo').value.trim()})
       });
       const data = await res.json();
 
@@ -915,6 +1016,310 @@
       window.location.href = '/';
     }
 
+    async function loadDashboard() {
+      try {
+        const res = await fetch('/api/admin/dashboard'); const data = await res.json();
+        if (!data.success) throw new Error(data.message);
+        const d = data.dashboard;
+        document.getElementById('sales-revenue').textContent = `₹${Number(d.total_revenue).toFixed(2)}`;
+        document.getElementById('sales-orders').textContent = d.total_orders;
+        document.getElementById('sales-customers').textContent = d.total_customers;
+        document.getElementById('sales-profit').textContent = `₹${Number(d.estimated_gross_profit).toFixed(2)}`;
+      } catch (_) { showToast('Unable to refresh business summary.', 'error'); }
+    }
+
+    async function showAuditLog() {
+      document.getElementById('stock-history').scrollIntoView({behavior:'smooth'});
+      loadStockHistory();
+    }
+
+    async function loadStockHistory() {
+      const body = document.getElementById('stock-history-body');
+      const product = document.getElementById('history-product').value;
+      const direction = document.getElementById('history-direction').value;
+      try {
+        const params = new URLSearchParams({limit:'100'}); if (product) params.set('product', product); if (direction) params.set('direction', direction);
+        const res = await fetch(`/api/admin/inventory/movements?${params}`); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load stock history.');
+        const labels = {opening:'Opening stock', adjustment:'Manual adjustment', sale:'Completed sale', purchase_receipt:'Purchase receipt'};
+        body.innerHTML = data.movements.length ? data.movements.map(m => {
+          const incoming = m.quantity_delta > 0;
+          return `<tr><td>${supplierEscape(m.created_at)}</td><td><strong>${supplierEscape(capitalize(m.product_name))}</strong></td><td><span class="badge ${incoming ? 'badge-success' : 'badge-error'}">${incoming ? 'STOCK IN' : 'STOCK OUT'}</span></td><td style="font-weight:800;color:${incoming ? 'var(--primary)' : 'var(--error)'};">${incoming ? '+' : ''}${m.quantity_delta}</td><td>${m.quantity_after}</td><td>${supplierEscape(m.reason || labels[m.movement_type] || m.movement_type)}</td><td>${supplierEscape(m.reference) || '—'}</td></tr>`;
+        }).join('') : '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">No stock movements match these filters.</td></tr>';
+      } catch (error) { body.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`; }
+    }
+
+    function exportInventoryCsv() {
+      const header = ['SKU','Product','Category','Selling price','Purchase cost','Stock','Minimum stock','Barcode'];
+      const lines = allItems.map(i => [i.sku || '', i.name, i.category || '', i.price, i.purchase_cost || 0, i.stock, i.min_stock ?? 3, i.barcode || ''].map(v => `"${String(v).replaceAll('"','""')}"`).join(','));
+      const blob = new Blob([[header.join(','), ...lines].join('\n')], {type:'text/csv;charset=utf-8'});
+      const link = Object.assign(document.createElement('a'), {href:URL.createObjectURL(blob), download:'grocerypro_inventory.csv'}); link.click(); URL.revokeObjectURL(link.href);
+    }
+
+    let suppliers = [];
+    const supplierField = (id) => document.getElementById(id);
+
+    function supplierEscape(value) {
+      const node = document.createElement('div'); node.textContent = value || ''; return node.innerHTML;
+    }
+
+    async function loadSuppliers() {
+      const body = supplierField('supplier-body');
+      try {
+        const res = await fetch('/api/admin/suppliers'); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load suppliers.');
+        suppliers = data.suppliers || [];
+        if (!suppliers.length) {
+          body.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">No suppliers registered. Add a supplier before receiving stock.</td></tr>';
+          return;
+        }
+        body.innerHTML = suppliers.map(s => `<tr>
+          <td><strong>${supplierEscape(s.name)}</strong></td><td>${supplierEscape(s.contact_name) || '—'}</td><td>${supplierEscape(s.phone) || '—'}</td><td>${supplierEscape(s.email) || '—'}</td><td style="max-width:180px;white-space:normal;">${supplierEscape(s.address) || '—'}</td>
+          <td><span class="badge ${s.is_active ? 'badge-success' : 'badge-neutral'}">${s.is_active ? 'ACTIVE' : 'INACTIVE'}</span></td>
+          <td style="white-space:nowrap;"><button class="select-btn" onclick="openSupplierModal(${s.id})">Edit</button> ${s.is_active ? `<button class="select-btn" style="color:var(--error);margin-left:5px;" onclick="deactivateSupplier(${s.id})">Deactivate</button>` : ''}</td>
+        </tr>`).join('');
+      } catch (error) {
+        body.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`;
+      }
+    }
+
+    function openSupplierModal(id = null) {
+      const supplier = id ? suppliers.find(s => s.id === id) : null;
+      supplierField('supplier-id').value = supplier ? supplier.id : '';
+      supplierField('supplier-modal-title').textContent = supplier ? 'Edit Supplier' : 'Add Supplier';
+      supplierField('supplier-name').value = supplier?.name || '';
+      supplierField('supplier-contact').value = supplier?.contact_name || '';
+      supplierField('supplier-phone').value = supplier?.phone || '';
+      supplierField('supplier-email').value = supplier?.email || '';
+      supplierField('supplier-address').value = supplier?.address || '';
+      supplierField('supplier-error').classList.add('hidden');
+      supplierField('supplier-modal').classList.add('open');
+      supplierField('supplier-name').focus();
+    }
+    function closeSupplierModal() { supplierField('supplier-modal').classList.remove('open'); }
+
+    async function saveSupplier() {
+      const id = supplierField('supplier-id').value;
+      const payload = {name: supplierField('supplier-name').value.trim(), contact_name: supplierField('supplier-contact').value.trim(), phone: supplierField('supplier-phone').value.trim(), email: supplierField('supplier-email').value.trim(), address: supplierField('supplier-address').value.trim()};
+      const error = supplierField('supplier-error');
+      if (!payload.name) { error.textContent = 'Supplier name is required.'; error.classList.remove('hidden'); return; }
+      const button = supplierField('supplier-save-btn'); button.disabled = true;
+      try {
+        const res = await fetch(id ? `/api/admin/suppliers/${id}` : '/api/admin/suppliers', {method: id ? 'PUT' : 'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to save supplier.');
+        closeSupplierModal(); showToast(data.message || 'Supplier saved.', 'success'); await loadSuppliers();
+      } catch (exception) { error.textContent = exception.message; error.classList.remove('hidden'); }
+      finally { button.disabled = false; }
+    }
+
+    async function deactivateSupplier(id) {
+      const supplier = suppliers.find(s => s.id === id);
+      if (!supplier || !confirm(`Deactivate ${supplier.name}? It will remain in the supplier history.`)) return;
+      try {
+        const res = await fetch(`/api/admin/suppliers/${id}`, {method:'DELETE'}); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to deactivate supplier.');
+        showToast(data.message, 'success'); await loadSuppliers();
+      } catch (error) { showToast(error.message, 'error'); }
+    }
+
+    let purchaseOrders = [];
+    async function loadPurchaseOrders() {
+      const body = document.getElementById('purchase-order-body');
+      try {
+        const res = await fetch('/api/admin/purchase-orders'); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load purchase orders.');
+        purchaseOrders = data.orders || [];
+        body.innerHTML = purchaseOrders.length ? purchaseOrders.map(order => {
+          const progress = order.lines.map(line => `${supplierEscape(line.product_name)}: ${line.received_qty}/${line.ordered_qty}`).join('<br>');
+          return `<tr><td><strong>${supplierEscape(order.reference)}</strong></td><td>${supplierEscape(order.supplier_name)}</td><td>${progress}</td><td>${supplierEscape(order.created_at)}</td><td><span class="badge ${order.status === 'received' ? 'badge-success' : order.status === 'partial' ? 'badge-warning' : 'badge-neutral'}">${order.status.toUpperCase()}</span></td><td>${order.status !== 'received' && order.status !== 'cancelled' ? `<button class="select-btn" onclick="receivePurchaseOrder(${order.id})">Receive</button>` : '—'}</td></tr>`;
+        }).join('') : '<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">No purchase orders yet.</td></tr>';
+      } catch (error) { body.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`; }
+    }
+
+    function openPurchaseOrderModal() {
+      const activeSuppliers = suppliers.filter(s => s.is_active);
+      if (!activeSuppliers.length) { showToast('Add an active supplier before creating a purchase order.', 'warning'); document.getElementById('supplier-management').scrollIntoView({behavior:'smooth'}); return; }
+      const supplierSelect = document.getElementById('po-supplier'); const productSelect = document.getElementById('po-product');
+      supplierSelect.innerHTML = activeSuppliers.map(s => `<option value="${s.id}">${supplierEscape(s.name)}</option>`).join('');
+      productSelect.innerHTML = allItems.map(item => `<option value="${supplierEscape(item.name)}" data-cost="${item.purchase_cost || 0}">${supplierEscape(capitalize(item.name))}</option>`).join('');
+      document.getElementById('po-cost').value = productSelect.selectedOptions[0]?.dataset.cost || 0;
+      productSelect.onchange = () => document.getElementById('po-cost').value = productSelect.selectedOptions[0]?.dataset.cost || 0;
+      document.getElementById('po-error').classList.add('hidden'); document.getElementById('purchase-order-modal').classList.add('open');
+    }
+    function closePurchaseOrderModal() { document.getElementById('purchase-order-modal').classList.remove('open'); }
+    async function createPurchaseOrder() {
+      const payload = {supplier_id: Number(document.getElementById('po-supplier').value), notes: document.getElementById('po-notes').value.trim(), lines:[{product_name:document.getElementById('po-product').value, ordered_qty:Number(document.getElementById('po-qty').value), unit_cost:Number(document.getElementById('po-cost').value)}]};
+      const error = document.getElementById('po-error');
+      try { const res = await fetch('/api/admin/purchase-orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); const data = await res.json(); if(!res.ok || !data.success) throw new Error(data.message || 'Unable to create purchase order.'); closePurchaseOrderModal(); showToast(data.message,'success'); await loadPurchaseOrders(); }
+      catch(exception) { error.textContent = exception.message; error.classList.remove('hidden'); }
+    }
+    async function receivePurchaseOrder(id) {
+      const order = purchaseOrders.find(item => item.id === id); if (!order) return;
+      const receipts = [];
+      for (const line of order.lines) { const remaining = line.remaining_qty; if (!remaining) continue; const entered = prompt(`Receive quantity for ${capitalize(line.product_name)} (remaining ${remaining}):`, String(remaining)); if (entered === null) return; const qty = Number(entered); if (!Number.isInteger(qty) || qty < 0 || qty > remaining) { showToast('Enter a whole quantity from 0 to the outstanding amount.', 'error'); return; } if (qty) receipts.push({line_id:line.id, received_qty:qty}); }
+      if (!receipts.length) { showToast('No quantities received.', 'warning'); return; }
+      try { const res = await fetch(`/api/admin/purchase-orders/${id}/receive`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receipts})}); const data = await res.json(); if(!res.ok || !data.success) throw new Error(data.message || 'Unable to receive purchase order.'); showToast(data.message,'success'); await Promise.all([loadPurchaseOrders(), loadItems()]); }
+      catch(error) { showToast(error.message,'error'); }
+    }
+
+    /* ── Low Stock Alert Drawer & Monitoring ── */
+    let currentAlerts = [];
+
+    async function fetchLowStockAlerts() {
+      try {
+        const res = await fetch('/api/admin/low_stock_alerts');
+        if (!res.ok) return;
+        const data = await res.json();
+        currentAlerts = data.alerts || [];
+
+        // Update Header Badge
+        const badge = document.getElementById('notification-badge');
+        const count = data.total_alerts || 0;
+        if (badge) {
+          badge.textContent = count;
+          if (count > 0) {
+            badge.classList.remove('hidden');
+          } else {
+            badge.classList.add('hidden');
+          }
+        }
+
+        // Update Low Stock Banner
+        const banner = document.getElementById('low-stock-banner');
+        if (banner) {
+          if (count > 0) {
+            banner.classList.remove('hidden');
+            const bCount = document.getElementById('banner-count');
+            if (bCount) bCount.textContent = count;
+            const bTitle = document.getElementById('banner-title');
+            if (bTitle) {
+              bTitle.textContent = data.critical_count > 0 
+                ? `CRITICAL ALERT: ${data.critical_count} item(s) depleted and ${data.warning_count} running low!`
+                : `Low Stock Warning: ${count} product(s) below reorder threshold.`;
+            }
+          } else {
+            banner.classList.add('hidden');
+          }
+        }
+
+        // Update Drawer Content
+        const drawerCount = document.getElementById('drawer-alert-count');
+        if (drawerCount) drawerCount.textContent = count;
+
+        const list = document.getElementById('drawer-alerts-list');
+        if (!list) return;
+
+        if (count === 0) {
+          list.innerHTML = `
+            <div style="text-align:center;padding:36px 16px;color:var(--outline);">
+              <span class="material-icons" style="font-size:42px;color:var(--primary);opacity:0.8;display:block;margin:0 auto 8px;">verified</span>
+              <div style="font-weight:700;font-size:14px;color:var(--on-surface);">Healthy Inventory</div>
+              <div style="font-size:12px;margin-top:4px;">All active products are currently above their safety reorder thresholds.</div>
+            </div>`;
+          return;
+        }
+
+        list.innerHTML = currentAlerts.map(item => {
+          const isOut = item.is_depleted;
+          const emoji = EMOJI_MAP[item.name] || '🛒';
+          const badgeClass = isOut ? 'badge-error' : 'badge-warning';
+          const badgeText = item.status_label;
+          const dotClass = isOut ? 'badge-dot-error' : 'badge-dot-warning';
+
+          return `
+            <div class="alert-item-card" style="border:1px solid ${isOut ? '#fecaca' : '#fed7aa'};background:${isOut ? '#fff5f5' : '#fffaf0'};border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="display:flex;gap:10px;align-items:center;">
+                  <div style="width:36px;height:36px;border-radius:8px;background:white;display:flex;align-items:center;justify-content:center;font-size:20px;border:1px solid #e2e8f0;">
+                    ${emoji}
+                  </div>
+                  <div>
+                    <div style="font-size:13px;font-weight:800;color:var(--on-surface);">${item.display_name}</div>
+                    <div style="font-size:10px;color:var(--outline);">${item.sku} · ${item.category}</div>
+                  </div>
+                </div>
+                <span class="badge ${badgeClass}" style="font-size:10px;padding:3px 8px;">
+                  <span class="badge-dot ${dotClass}"></span>${badgeText}
+                </span>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;background:rgba(255,255,255,0.7);border-radius:8px;padding:8px 10px;font-size:11px;gap:6px;">
+                <div>Current Stock: <strong style="color:${isOut ? 'var(--error)' : '#c2410c'};font-size:12px;">${item.stock}</strong> (Min: ${item.min_stock})</div>
+                <div style="text-align:right;">Shortage: <strong style="color:#b91c1c;">-${item.shortage} units</strong></div>
+                <div style="grid-column:1/-1;color:#78350f;font-weight:600;">Recommended Reorder: <strong>+${item.suggested_reorder} units</strong></div>
+              </div>
+
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+                <button class="btn btn-secondary btn-sm" onclick="viewItemInCatalog('${item.name}')" style="font-size:11px;padding:4px 10px;">
+                  <span class="material-icons" style="font-size:14px;">visibility</span> Inspect
+                </button>
+                <button class="btn btn-primary btn-sm" onclick="quickRestockFromAlert('${item.name}', ${item.suggested_reorder})" style="font-size:11px;padding:4px 12px;background:#006d30;">
+                  <span class="material-icons" style="font-size:14px;">add_shopping_cart</span> Quick Restock (+${item.suggested_reorder})
+                </button>
+              </div>
+            </div>`;
+        }).join('');
+      } catch (err) {
+        console.error('Failed fetching low stock alerts:', err);
+      }
+    }
+
+    function toggleAlertDrawer() {
+      const modal = document.getElementById('alert-drawer-modal');
+      if (!modal) return;
+      if (modal.classList.contains('open')) {
+        modal.classList.remove('open');
+      } else {
+        modal.classList.add('open');
+        fetchLowStockAlerts();
+      }
+    }
+
+    async function quickRestockFromAlert(itemName, suggestedQty) {
+      const input = prompt(`Enter restock quantity for ${capitalize(itemName)}:`, suggestedQty);
+      if (input === null) return;
+      const qty = parseInt(input);
+      if (isNaN(qty) || qty <= 0) {
+        showToast('Please enter a valid restock quantity greater than 0.', 'error');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/admin/product/quick_restock', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name: itemName, qty: qty, reference: 'Low Stock Notification Drawer' })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message, 'success');
+          await loadItems();
+          await fetchLowStockAlerts();
+        } else {
+          showToast(data.message || 'Restock failed.', 'error');
+        }
+      } catch (e) {
+        showToast('Network error during quick restock.', 'error');
+      }
+    }
+
+    function filterTableQuick(status) {
+      document.getElementById('status-filter').value = status;
+      document.getElementById('admin-search').value = '';
+      filterTable();
+      document.getElementById('inventory-table').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function viewItemInCatalog(name) {
+      toggleAlertDrawer();
+      document.getElementById('status-filter').value = '';
+      document.getElementById('admin-search').value = name;
+      filterTable();
+      selectItem(name);
+      document.getElementById('inventory-table').scrollIntoView({ behavior: 'smooth' });
+    }
+
     /* ── Toast ── */
     function showToast(msg, type='success') {
       const icons = { success:'check_circle', error:'error_outline', warning:'warning_amber' };
@@ -930,6 +1335,10 @@
 
     /* ── Init ── */
     loadItems();
+    loadDashboard();
+    loadSuppliers();
+    loadPurchaseOrders();
+    loadStockHistory();
   </script>
 
   <style>
