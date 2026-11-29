@@ -4,7 +4,9 @@ test_system.py — Comprehensive automated test suite for SQLite & SQLAlchemy in
 
 import os
 import sys
+import time
 import unittest
+import uuid
 from datetime import datetime
 
 # Add project directory to sys.path
@@ -582,26 +584,27 @@ class TestDatabaseAndAPI(unittest.TestCase):
         # Isolated test client
         client = app.test_client()
 
-        # 1. Atomic reserve: add 4 items
+        # 1. Adding to a cart must not deduct saleable stock. Stock is verified
+        # again and decremented only by the checkout transaction.
         res1 = client.post("/api/cart/add", json={"item": item, "qty": 4})
         self.assertEqual(res1.status_code, 200)
         prod = database.get_product(item)
-        self.assertEqual(prod["stock"], 6)
+        self.assertEqual(prod["stock"], 10)
 
-        # 2. Oversell attempt: try to add 7 when only 6 remain
+        # 2. Oversell attempt: cart's accumulated 4 plus 7 exceeds 10
         res2 = client.post("/api/cart/add", json={"item": item, "qty": 7})
         self.assertEqual(res2.status_code, 400)
-        self.assertIn("Only 6 units in stock", res2.get_json()["message"])
-        # Verify stock remained at 6 and was NOT corrupted
+        self.assertIn("Only 10 units in stock", res2.get_json()["message"])
+        # Verify stock remained unchanged and was NOT corrupted
         prod = database.get_product(item)
-        self.assertEqual(prod["stock"], 6)
+        self.assertEqual(prod["stock"], 10)
 
         # 3. Partial remove: remove 2 items from cart
         res3 = client.post("/api/cart/remove", json={"item": item, "qty": 2})
         self.assertEqual(res3.status_code, 200)
-        # Stock restored from 6 to 8
+        # Stock is still unchanged after cart removal
         prod = database.get_product(item)
-        self.assertEqual(prod["stock"], 8)
+        self.assertEqual(prod["stock"], 10)
 
         # 4. Atomic Checkout
         checkout_res = client.post("/api/checkout", json={
@@ -618,9 +621,598 @@ class TestDatabaseAndAPI(unittest.TestCase):
         cart_res = client.get("/api/cart")
         self.assertEqual(len(cart_res.get_json()["items"]), 0)
 
-        # Final stock in DB remains 8 (10 initial - 2 purchased)
+        # Final stock is decremented only for the 2 purchased units.
         final_prod = database.get_product(item)
         self.assertEqual(final_prod["stock"], 8)
+
+    def test_15_generated_ean13_and_scanner_lookup(self):
+        """Every catalog item gets a valid EAN-13 and the scanner lookup resolves it."""
+        product = self.client.get("/api/items").get_json()[0]
+        barcode = product["barcode"]
+        self.assertEqual(len(barcode), 13)
+        self.assertTrue(barcode.isdigit())
+        body = barcode[:-1]
+        check = (10 - sum((3 if i % 2 else 1) * int(d) for i, d in enumerate(body)) % 10) % 10
+        self.assertEqual(int(barcode[-1]), check)
+
+        response = self.client.get(f"/api/items/lookup/{barcode}")
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.get_json()["success"])
+        self.assertEqual(response.get_json()["product"]["name"], product["name"])
+
+    def test_16_supplier_management(self):
+        """Supplier create, edit, deactivate and RBAC behaviour."""
+        unique = f"Supplier {datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        self.assertEqual(self.client.get("/api/admin/suppliers").status_code, 403)
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        create = self.client.post("/api/admin/suppliers", json={
+            "name": unique, "contact_name": "Ravi Kumar", "email": "orders@example.com",
+            "phone": "9876543210", "address": "Pune warehouse"
+        })
+        self.assertEqual(create.status_code, 201)
+        supplier_id = create.get_json()["supplier"]["id"]
+        edit = self.client.put(f"/api/admin/suppliers/{supplier_id}", json={"name": unique, "phone": "9123456789"})
+        self.assertEqual(edit.status_code, 200)
+        self.assertEqual(edit.get_json()["supplier"]["phone"], "9123456789")
+        self.assertEqual(self.client.delete(f"/api/admin/suppliers/{supplier_id}").status_code, 200)
+        listed = self.client.get("/api/admin/suppliers").get_json()["suppliers"]
+        self.assertFalse(next(s for s in listed if s["id"] == supplier_id)["is_active"])
+
+    def test_17_purchase_order_partial_receipt(self):
+        """Stock increases only by the quantities physically received on a PO."""
+        unique = f"PO Supplier {datetime.now().strftime('%Y%m%d%H%M%S%f')}"
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        supplier = self.client.post("/api/admin/suppliers", json={"name": unique}).get_json()["supplier"]
+        before = database.get_product("rice")["stock"]
+        created = self.client.post("/api/admin/purchase-orders", json={"supplier_id": supplier["id"], "lines": [{"product_name": "rice", "ordered_qty": 5, "unit_cost": 42.5}]})
+        self.assertEqual(created.status_code, 201)
+        order = created.get_json()["order"]
+        self.assertEqual(database.get_product("rice")["stock"], before)
+        line = order["lines"][0]
+        received = self.client.post(f"/api/admin/purchase-orders/{order['id']}/receive", json={"receipts": [{"line_id": line["id"], "received_qty": 2}]})
+        self.assertEqual(received.status_code, 200)
+        self.assertEqual(database.get_product("rice")["stock"], before + 2)
+        order_after = next(o for o in self.client.get("/api/admin/purchase-orders").get_json()["orders"] if o["id"] == order["id"])
+        self.assertEqual(order_after["status"], "partial")
+
+    def test_18_stock_movement_history_filters(self):
+        """Inventory history exposes auditable stock-in and stock-out filters to admins."""
+        self.assertEqual(self.client.get("/api/admin/inventory/movements").status_code, 403)
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        database.update_stock("rice", 30, reason="History test")
+        incoming = self.client.get("/api/admin/inventory/movements?product=rice&direction=in").get_json()["movements"]
+        self.assertTrue(incoming)
+        self.assertTrue(all(m["quantity_delta"] > 0 for m in incoming))
+        self.assertTrue(any(m["reason"] == "History test" for m in incoming))
+
+    def test_19_low_stock_notification_and_quick_restock(self):
+        """Test low stock notification calculations, alert API, checkout triggers, and 1-click quick restock."""
+        unique_id = datetime.now().strftime("%Y%m%d%H%M%S%f")
+        low_item = f"low_item_{unique_id}"
+        depleted_item = f"out_item_{unique_id}"
+
+        # 1. Database seed: one low-stock item and one depleted item
+        database.create_product(name=low_item, price=60.0, stock=2, category="Staples", min_stock=5)
+        database.create_product(name=depleted_item, price=45.0, stock=0, category="Staples", min_stock=4)
+
+        alerts_summary = database.get_low_stock_alerts()
+        self.assertTrue(alerts_summary["success"])
+        self.assertGreaterEqual(alerts_summary["critical_count"], 1)
+        self.assertGreaterEqual(alerts_summary["total_alerts"], 2)
+
+        depleted_alert = next((a for a in alerts_summary["alerts"] if a["name"] == depleted_item), None)
+        self.assertIsNotNone(depleted_alert)
+        self.assertEqual(depleted_alert["urgency"], "CRITICAL")
+        self.assertTrue(depleted_alert["is_depleted"])
+        self.assertEqual(depleted_alert["shortage"], 4)
+
+        low_alert = next((a for a in alerts_summary["alerts"] if a["name"] == low_item), None)
+        self.assertIsNotNone(low_alert)
+        self.assertEqual(low_alert["stock"], 2)
+        self.assertEqual(low_alert["min_stock"], 5)
+        self.assertEqual(low_alert["shortage"], 3)
+        self.assertGreaterEqual(low_alert["suggested_reorder"], 8)
+
+        # 2. API RBAC & Endpoint Verification
+        self.assertEqual(self.client.get("/api/admin/low_stock_alerts").status_code, 403)
+
+        # Cashier can access low-stock telemetry
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        res_cashier = self.client.get("/api/admin/low_stock_alerts")
+        self.assertEqual(res_cashier.status_code, 200)
+        self.assertIn("alerts", res_cashier.get_json())
+        self.client.post("/api/admin/logout")
+
+        # Admin access & Quick Restock
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        res_admin = self.client.get("/api/admin/low_stock_alerts")
+        self.assertEqual(res_admin.status_code, 200)
+
+        # 3. 1-Click Quick Restock
+        restock_res = self.client.post("/api/admin/product/quick_restock", json={
+            "name": low_item,
+            "qty": 20,
+            "reference": "Automated Alert PO"
+        })
+        self.assertEqual(restock_res.status_code, 200)
+        self.assertTrue(restock_res.get_json()["success"])
+
+        # Check stock increased from 2 to 22
+        refreshed = database.get_product(low_item)
+        self.assertEqual(refreshed["stock"], 22)
+
+        # Verify low_item is no longer in active alerts
+        new_alerts = database.get_low_stock_alerts()["alerts"]
+        self.assertFalse(any(a["name"] == low_item for a in new_alerts))
+
+        # 4. Checkout trigger alert verification
+        # Create item with stock=4, min_stock=3
+        trigger_item = f"trigger_item_{unique_id}"
+        database.create_product(name=trigger_item, price=25.0, stock=4, category="Staples", min_stock=3)
+
+        # Isolated guest client adds 2 to cart (remaining will be 2 <= min_stock of 3)
+        guest = app.test_client()
+        guest.post("/api/cart/add", json={"item": trigger_item, "qty": 2})
+        checkout_res = guest.post("/api/checkout", json={"payment_method": "Cash", "tender_amount": 100.0})
+        self.assertEqual(checkout_res.status_code, 200)
+        checkout_data = checkout_res.get_json()
+        self.assertIn("low_stock_alerts", checkout_data)
+        self.assertTrue(any(a["name"] == trigger_item for a in checkout_data["low_stock_alerts"]))
+
+    def test_20_product_expiry_tracking(self):
+        """
+        Verify product expiry tracking lifecycle:
+        1. Creation with expiry_date and batch_number (format validation).
+        2. Accurate categorization: EXPIRED, EXPIRING_SOON, and FRESH.
+        3. get_expiry_alerts telemetry and at-risk value calculation.
+        4. Cart safety guard: blocks expired products from entering checkout.
+        5. Admin 1-click write-off / disposal with InventoryMovement audit log.
+        6. Clearance promotional markdown endpoint.
+        7. POS checkout warnings for expiring items.
+        """
+        from datetime import date, timedelta
+        unique_id = uuid.uuid4().hex[:6]
+        today = date.today()
+
+        # 1. Format validation
+        bad_date_res = database.create_product(
+            name=f"bad_exp_{unique_id}", price=20.0, stock=5, category="Dairy",
+            expiry_date="not-a-date"
+        )
+        self.assertFalse(bad_date_res["success"])
+        self.assertIn("YYYY-MM-DD", bad_date_res["message"])
+
+        # 2. Seed test items: expired, expiring soon, and fresh
+        expired_name = f"milk_expired_{unique_id}"
+        expiring_name = f"yogurt_soon_{unique_id}"
+        fresh_name = f"pasta_fresh_{unique_id}"
+
+        past_date = (today - timedelta(days=5)).strftime("%Y-%m-%d")
+        soon_date = (today + timedelta(days=2)).strftime("%Y-%m-%d")
+        future_date = (today + timedelta(days=60)).strftime("%Y-%m-%d")
+
+        res1 = database.create_product(
+            name=expired_name, price=50.0, stock=10, category="Dairy",
+            expiry_date=past_date, batch_number="LOT-PAST-01"
+        )
+        self.assertTrue(res1["success"])
+        p_expired = database.get_product(expired_name)
+        self.assertEqual(p_expired["expiry_status"], "EXPIRED")
+        self.assertEqual(p_expired["expiry_urgency"], "EXPIRED")
+        self.assertEqual(p_expired["batch_number"], "LOT-PAST-01")
+        self.assertEqual(p_expired["days_to_expiry"], -5)
+
+        res2 = database.create_product(
+            name=expiring_name, price=30.0, stock=8, category="Dairy",
+            expiry_date=soon_date, batch_number="LOT-SOON-02"
+        )
+        self.assertTrue(res2["success"])
+        p_expiring = database.get_product(expiring_name)
+        self.assertEqual(p_expiring["expiry_status"], "EXPIRING_SOON")
+        self.assertEqual(p_expiring["expiry_urgency"], "CRITICAL")
+        self.assertEqual(p_expiring["days_to_expiry"], 2)
+
+        res3 = database.create_product(
+            name=fresh_name, price=80.0, stock=15, category="Staples",
+            expiry_date=future_date, batch_number="LOT-FRESH-03"
+        )
+        self.assertTrue(res3["success"])
+        p_fresh = database.get_product(fresh_name)
+        self.assertEqual(p_fresh["expiry_status"], "GOOD")
+        self.assertEqual(p_fresh["days_to_expiry"], 60)
+
+        # 3. Verify get_expiry_alerts telemetry
+        alerts = database.get_expiry_alerts(days_threshold=7)
+        self.assertTrue(alerts["success"])
+        self.assertGreaterEqual(alerts["total_alerts"], 2)
+        self.assertGreaterEqual(alerts["expired_count"], 1)
+        self.assertGreaterEqual(alerts["expiring_soon_count"], 1)
+
+        exp_alert = next((a for a in alerts["expired"] if a["name"] == expired_name), None)
+        self.assertIsNotNone(exp_alert)
+        self.assertEqual(exp_alert["days_remaining"], -5)
+        self.assertEqual(exp_alert["inventory_value"], 500.0) # 10 * 50
+
+        soon_alert = next((a for a in alerts["expiring_soon"] if a["name"] == expiring_name), None)
+        self.assertIsNotNone(soon_alert)
+        self.assertEqual(soon_alert["days_remaining"], 2)
+        self.assertEqual(soon_alert["inventory_value"], 240.0) # 8 * 30
+
+        # Fresh product should NOT be in active expiry alerts
+        self.assertFalse(any(a["name"] == fresh_name for a in alerts["alerts"]))
+
+        # 4. Cart safety guard: cannot add expired product to cart
+        guest_client = app.test_client()
+        add_expired_res = guest_client.post("/api/cart/add", json={"item": expired_name, "qty": 1})
+        self.assertEqual(add_expired_res.status_code, 400)
+        self.assertIn("expired", add_expired_res.get_json()["message"].lower())
+
+        # 5. REST API RBAC & endpoints
+        self.assertEqual(self.client.get("/api/admin/expiry_alerts").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/product/write_off_expired", json={"name": expired_name}).status_code, 403)
+
+        # Cashier can view expiry alerts but cannot write off stock
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        res_cashier_get = self.client.get("/api/admin/expiry_alerts")
+        self.assertEqual(res_cashier_get.status_code, 200)
+        res_cashier_writeoff = self.client.post("/api/admin/product/write_off_expired", json={"name": expired_name})
+        self.assertEqual(res_cashier_writeoff.status_code, 403)
+        self.client.post("/api/admin/logout")
+
+        # Admin login
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+
+        # Write off expired stock
+        write_off_res = self.client.post("/api/admin/product/write_off_expired", json={
+            "name": expired_name,
+            "reason": "Test Expiry Disposal",
+            "reference": "QA-EXP-01"
+        })
+        self.assertEqual(write_off_res.status_code, 200)
+        write_off_data = write_off_res.get_json()
+        self.assertTrue(write_off_data["success"])
+        self.assertEqual(write_off_data["remaining_stock"], 0)
+
+        # Verify stock is now 0 and movement logged
+        p_disposed = database.get_product(expired_name)
+        self.assertEqual(p_disposed["stock"], 0)
+
+        movements = database.get_inventory_movements(limit=10, product_name=expired_name)
+        self.assertTrue(any(m["movement_type"] == "write_off" and m["quantity_delta"] == -10 for m in movements))
+
+        # 6. Clearance Markdown endpoint
+        markdown_res = self.client.post("/api/admin/product/markdown", json={
+            "name": expiring_name,
+            "discount_percent": 20
+        })
+        self.assertEqual(markdown_res.status_code, 200)
+        md_data = markdown_res.get_json()
+        self.assertTrue(md_data["success"])
+        self.assertEqual(md_data["old_price"], 30.0)
+        self.assertEqual(md_data["new_price"], 24.0) # 30 - 20% = 24
+
+        # 7. Expiring soon item checkout triggers expiry warning
+        pos_client = app.test_client()
+        pos_client.post("/api/cart/add", json={"item": expiring_name, "qty": 1})
+        pos_checkout = pos_client.post("/api/checkout", json={"payment_method": "Cash", "tender_amount": 50.0})
+        self.assertEqual(pos_checkout.status_code, 200)
+        checkout_json = pos_checkout.get_json()
+        self.assertIn("expiry_alerts", checkout_json)
+        self.assertTrue(any(a["name"] == expiring_name for a in checkout_json["expiry_alerts"]))
+
+    def test_21_product_batch_management_and_fefo(self):
+        """Test Product Batch / Lot management, FEFO depletion order, recall quarantine, and RBAC."""
+        import uuid
+        from datetime import date, timedelta
+        unique_suffix = uuid.uuid4().hex[:6]
+        product_name = f"BatchTestBerry_{unique_suffix}"
+
+        d_early = (date.today() + timedelta(days=5)).isoformat()
+        d_mid = (date.today() + timedelta(days=20)).isoformat()
+        d_late = (date.today() + timedelta(days=60)).isoformat()
+
+        # 1. Product creation automatically seeds opening batch
+        init_res = database.create_product(
+            name=product_name, price=50.0, stock=10, category="Fruits",
+            expiry_date=d_mid, batch_number=f"LOT-MID-{unique_suffix}"
+        )
+        self.assertTrue(init_res["success"])
+
+        batches_res = database.get_product_batches(product_name=product_name)
+        self.assertTrue(batches_res["success"])
+        self.assertEqual(len(batches_res["batches"]), 1)
+        b_mid = batches_res["batches"][0]
+        self.assertEqual(b_mid["batch_number"], f"LOT-MID-{unique_suffix}")
+        self.assertEqual(b_mid["quantity"], 10)
+        self.assertEqual(b_mid["initial_quantity"], 10)
+        self.assertEqual(b_mid["status"], "active")
+
+        # 2. Add an earlier expiring batch (d_early) and a later expiring batch (d_late)
+        early_res = database.create_product_batch(
+            product_name=product_name,
+            batch_number=f"LOT-EARLY-{unique_suffix}",
+            quantity=15,
+            unit_cost=30.0,
+            expiry_date=d_early,
+            supplier_name="Berry Farms",
+            notes="Chilled transport"
+        )
+        self.assertTrue(early_res["success"])
+
+        late_res = database.create_product_batch(
+            product_name=product_name,
+            batch_number=f"LOT-LATE-{unique_suffix}",
+            quantity=20,
+            unit_cost=32.0,
+            expiry_date=d_late,
+            supplier_name="Global Fresh"
+        )
+        self.assertTrue(late_res["success"])
+
+        # Check total product stock is 10 + 15 + 20 = 45
+        prod_data = database.get_product(product_name)
+        self.assertEqual(prod_data["stock"], 45)
+
+        # 3. FEFO Checkout test:
+        # We order 20 units.
+        # FEFO order:
+        # 1st: LOT-EARLY (15 units) -> fully depleted (0 remaining)
+        # 2nd: LOT-MID (10 units) -> 5 units consumed (5 remaining)
+        # 3rd: LOT-LATE (20 units) -> untouched (20 remaining)
+        buyer_client = app.test_client()
+        buyer_client.post("/api/cart/add", json={"item": product_name, "qty": 20})
+        chk_res = buyer_client.post("/api/checkout", json={"payment_method": "Cash", "tender_amount": 1000.0})
+        self.assertEqual(chk_res.status_code, 200)
+
+        # Verify batch states after checkout
+        batches_after = {b["batch_number"]: b for b in database.get_product_batches(product_name=product_name)["batches"]}
+        b_early_after = batches_after[f"LOT-EARLY-{unique_suffix}"]
+        b_mid_after = batches_after[f"LOT-MID-{unique_suffix}"]
+        b_late_after = batches_after[f"LOT-LATE-{unique_suffix}"]
+
+        self.assertEqual(b_early_after["quantity"], 0)
+        self.assertEqual(b_early_after["status"], "depleted")
+
+        self.assertEqual(b_mid_after["quantity"], 5)
+        self.assertEqual(b_mid_after["status"], "active")
+
+        self.assertEqual(b_late_after["quantity"], 20)
+        self.assertEqual(b_late_after["status"], "active")
+
+        # Total stock should now be 25
+        prod_after_chk = database.get_product(product_name)
+        self.assertEqual(prod_after_chk["stock"], 25)
+        # Active batch on product should point to LOT-MID
+        self.assertEqual(prod_after_chk["batch_number"], f"LOT-MID-{unique_suffix}")
+        self.assertEqual(prod_after_chk["expiry_date"], d_mid)
+
+        # 4. Batch Adjustment
+        adj_res = database.adjust_product_batch(
+            batch_id=b_late_after["id"],
+            new_quantity=18,
+            reason="Damaged units in bin",
+            actor="Auditor"
+        )
+        self.assertTrue(adj_res["success"])
+        self.assertEqual(adj_res["new_quantity"], 18)
+        self.assertEqual(adj_res["delta"], -2)
+
+        prod_after_adj = database.get_product(product_name)
+        self.assertEqual(prod_after_adj["stock"], 23)
+
+        # 5. Batch Recall / Quarantine:
+        # Recall LOT-MID (which currently has 5 units)
+        recall_res = database.recall_product_batch(
+            batch_id=b_mid_after["id"],
+            reason="Foreign particulate contamination",
+            actor="QualityManager"
+        )
+        self.assertTrue(recall_res["success"])
+        self.assertEqual(recall_res["quarantined_qty"], 5)
+
+        # Product stock should be decreased by 5 to isolate recalled goods from sale
+        prod_after_recall = database.get_product(product_name)
+        self.assertEqual(prod_after_recall["stock"], 18) # 23 - 5 = 18
+        # Active batch should now advance to LOT-LATE
+        self.assertEqual(prod_after_recall["batch_number"], f"LOT-LATE-{unique_suffix}")
+        self.assertEqual(prod_after_recall["expiry_date"], d_late)
+
+        # Recalled batch cannot be checked out
+        recalled_batch_info = database.get_product_batch_by_id(b_mid_after["id"])
+        self.assertEqual(recalled_batch_info["status"], "recalled")
+
+        # 6. REST API & RBAC
+        # Guest blocked
+        self.assertEqual(self.client.get("/api/admin/batches").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/batches", json={"product_name": product_name, "batch_number": "T1", "quantity": 5}).status_code, 403)
+
+        # Cashier can view batches but not modify/recall/adjust
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        cashier_get = self.client.get(f"/api/admin/batches?product={product_name}")
+        self.assertEqual(cashier_get.status_code, 200)
+        cashier_adjust = self.client.post(f"/api/admin/batches/{b_late_after['id']}/adjust", json={"new_quantity": 10, "reason": "No auth"})
+        self.assertEqual(cashier_adjust.status_code, 403)
+        self.client.post("/api/admin/logout")
+
+        # Admin login
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        admin_get = self.client.get(f"/api/admin/batches?product={product_name}")
+        self.assertEqual(admin_get.status_code, 200)
+        admin_data = admin_get.get_json()
+        self.assertTrue(admin_data["success"])
+        self.assertIn("telemetry", admin_data)
+
+        # Admin write off remaining stock of LOT-LATE
+        writeoff_res = self.client.post(f"/api/admin/batches/{b_late_after['id']}/write_off", json={"reason": "Sample testing writeoff"})
+        self.assertEqual(writeoff_res.status_code, 200)
+        writeoff_json = writeoff_res.get_json()
+        self.assertTrue(writeoff_json["success"])
+        self.assertEqual(writeoff_json["written_off_qty"], 18)
+
+        # Product stock should now be 0
+        prod_final = database.get_product(product_name)
+        self.assertEqual(prod_final["stock"], 0)
+
+    def test_22_gst_configuration_and_invoices(self):
+        """Test Enterprise GST Configuration, B2B/B2C Tax Invoices, HSN summaries, and IGST/CGST/SGST splits."""
+        unique_suffix = int(time.time() * 1000) % 1000000
+
+        # 1. GST Configuration Initial State & RBAC
+        cfg_init = database.get_gst_config()
+        self.assertIsNotNone(cfg_init)
+        self.assertEqual(cfg_init["store_state_code"], "29")
+        self.assertEqual(cfg_init["tax_mode"], "inclusive")
+
+        # Guest cannot access GST config
+        self.assertEqual(self.client.get("/api/admin/gst/config").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/gst/config", json={"store_name": "Test Store"}).status_code, 403)
+
+        # Cashier can read config, but cannot update
+        self.client.post("/api/admin/login", json={"email": "cashier@store.io", "password": "123456"})
+        cashier_read = self.client.get("/api/admin/gst/config")
+        self.assertEqual(cashier_read.status_code, 200)
+        self.assertTrue(cashier_read.get_json()["success"])
+
+        cashier_post = self.client.post("/api/admin/gst/config", json={"store_name": "Unauthorized Update"})
+        self.assertEqual(cashier_post.status_code, 403)
+        self.client.post("/api/admin/logout")
+
+        # Admin login
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+
+        # Admin invalid GSTIN rejected
+        bad_gstin_res = self.client.post("/api/admin/gst/config", json={"store_gstin": "INVALID123"})
+        self.assertEqual(bad_gstin_res.status_code, 400)
+
+        # Admin updates GST configuration successfully
+        upd_res = self.client.post("/api/admin/gst/config", json={
+            "store_name": "GroceryPro Mega Mart Private Limited",
+            "store_gstin": "29AABCU9603R1ZM",
+            "store_address": "104 MG Road, Brigade Junction, Bengaluru",
+            "store_state": "Karnataka",
+            "store_state_code": "29",
+            "tax_mode": "inclusive",
+            "default_gst_rate": 5.0,
+            "invoice_prefix": "INV",
+            "next_invoice_number": 101
+        })
+        self.assertEqual(upd_res.status_code, 200)
+        upd_json = upd_res.get_json()
+        self.assertTrue(upd_json["success"])
+        self.assertEqual(upd_json["config"]["store_name"], "GroceryPro Mega Mart Private Limited")
+
+        # 2. Product HSN & GST Rate assignment
+        prod_staple = f"gst_rice_{unique_suffix}"
+        prod_clean = f"gst_soap_{unique_suffix}"
+        database.create_product(prod_staple, stock=50, price=100.0, category="Staples", hsn_code="1006", gst_rate=5.0)
+        database.create_product(prod_clean, stock=50, price=200.0, category="Cleaning", hsn_code="3401", gst_rate=18.0)
+
+        p1 = database.get_product(prod_staple)
+        self.assertEqual(p1["hsn_code"], "1006")
+        self.assertEqual(p1["gst_rate"], 5.0)
+
+        p2 = database.get_product(prod_clean)
+        self.assertEqual(p2["hsn_code"], "3401")
+        self.assertEqual(p2["gst_rate"], 18.0)
+
+        # 3. B2C Intra-State Checkout (Customer in Karnataka / 29)
+        # Using a distinct session_id
+        b2c_sid = f"test_gst_b2c_{unique_suffix}"
+        database.add_to_cart_db(b2c_sid, prod_staple, 2) # 2 * 100 = 200 (inclusive 5% GST)
+        database.add_to_cart_db(b2c_sid, prod_clean, 1)  # 1 * 200 = 200 (inclusive 18% GST)
+
+        b2c_checkout = database.atomic_checkout(
+            session_id=b2c_sid,
+            payment_method="Cash",
+            tender_amount=400.0,
+            customer_name="Ramesh Kumar",
+            customer_state_code="29" # Intra-state
+        )
+        self.assertTrue(b2c_checkout["success"])
+        self.assertEqual(b2c_checkout["invoice_type"], "B2C_RETAIL_INVOICE")
+        self.assertFalse(b2c_checkout["is_inter_state"])
+        self.assertIn("INV-", b2c_checkout["invoice_number"])
+        self.assertEqual(b2c_checkout["grand_total"], 400.0)
+
+        # Intra-state tax must split into CGST and SGST equally, IGST = 0
+        self.assertGreater(b2c_checkout["cgst_amount"], 0)
+        self.assertGreater(b2c_checkout["sgst_amount"], 0)
+        self.assertEqual(b2c_checkout["cgst_amount"], b2c_checkout["sgst_amount"])
+        self.assertEqual(b2c_checkout["igst_amount"], 0.0)
+        self.assertAlmostEqual(b2c_checkout["taxable_value"] + b2c_checkout["total_tax"], 400.0, delta=0.05)
+
+        # HSN breakdown check
+        hsn_list = b2c_checkout["hsn_tax_summary"]
+        self.assertEqual(len(hsn_list), 2)
+        hsn_codes = {h["hsn_code"] for h in hsn_list}
+        self.assertIn("1006", hsn_codes)
+        self.assertIn("3401", hsn_codes)
+
+        # 4. B2B Inter-State IGST Checkout (Customer in Maharashtra / 27)
+        b2b_sid = f"test_gst_b2b_{unique_suffix}"
+        database.add_to_cart_db(b2b_sid, prod_staple, 5) # 5 * 100 = 500
+        b2b_checkout = database.atomic_checkout(
+            session_id=b2b_sid,
+            payment_method="UPI",
+            tender_amount=500.0,
+            customer_name="Alpha Traders Ltd",
+            customer_gstin="27AABCT1234F1Z9",
+            company_name="Alpha Traders Ltd",
+            customer_address="Bandra East, Mumbai, Maharashtra",
+            customer_state="Maharashtra",
+            customer_state_code="27" # Inter-state (27 != 29)
+        )
+        self.assertTrue(b2b_checkout["success"])
+        self.assertEqual(b2b_checkout["invoice_type"], "B2B_TAX_INVOICE")
+        self.assertTrue(b2b_checkout["is_inter_state"])
+        self.assertEqual(b2b_checkout["customer_gstin"], "27AABCT1234F1Z9")
+        self.assertEqual(b2b_checkout["place_of_supply"], "27 - Maharashtra")
+
+        # Inter-state must have 100% IGST, CGST = 0, SGST = 0
+        self.assertEqual(b2b_checkout["cgst_amount"], 0.0)
+        self.assertEqual(b2b_checkout["sgst_amount"], 0.0)
+        self.assertGreater(b2b_checkout["igst_amount"], 0.0)
+        self.assertEqual(b2b_checkout["igst_amount"], b2b_checkout["total_tax"])
+
+        # 5. Invoices API and Printable HTML
+        inv_list_res = self.client.get("/api/invoices")
+        self.assertEqual(inv_list_res.status_code, 200)
+        inv_list_data = inv_list_res.get_json()
+        self.assertTrue(inv_list_data["success"])
+        self.assertGreaterEqual(len(inv_list_data["invoices"]), 2)
+
+        # Single invoice lookup by invoice_number
+        b2b_inv_num = b2b_checkout["invoice_number"]
+        inv_single_res = self.client.get(f"/api/invoices/{b2b_inv_num}")
+        self.assertEqual(inv_single_res.status_code, 200)
+        inv_single = inv_single_res.get_json()
+        self.assertTrue(inv_single["success"])
+        self.assertEqual(inv_single["invoice"]["customer_gstin"], "27AABCT1234F1Z9")
+        self.assertEqual(len(inv_single["invoice"]["line_items"]), 1)
+
+        # Printable HTML invoice endpoint
+        html_res = self.client.get(f"/api/invoices/{b2b_inv_num}/html")
+        self.assertEqual(html_res.status_code, 200)
+        html_text = html_res.data.decode("utf-8")
+        self.assertIn("TAX INVOICE", html_text)
+        self.assertIn(b2b_inv_num, html_text)
+        self.assertIn("27AABCT1234F1Z9", html_text)
+        self.assertIn("29AABCU9603R1ZM", html_text)
+        self.assertIn("HSN / SAC", html_text)
+
+        # 6. GSTR Tax Report Summary
+        report_res = self.client.get("/api/admin/gst/tax_report")
+        self.assertEqual(report_res.status_code, 200)
+        report_data = report_res.get_json()
+        self.assertTrue(report_data["success"])
+        summary = report_data["summary"]
+        self.assertGreater(summary["total_taxable_value"], 0)
+        self.assertGreater(summary["total_cgst"], 0)
+        self.assertGreater(summary["total_sgst"], 0)
+        self.assertGreater(summary["total_igst"], 0)
+        self.assertGreater(summary["total_tax_collected"], 0)
+        report_hsns = {h["hsn_code"] for h in report_data.get("hsn_summary", [])}
+        self.assertIn("1006", report_hsns)
 
 
 if __name__ == "__main__":

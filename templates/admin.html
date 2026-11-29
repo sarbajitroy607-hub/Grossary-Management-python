@@ -22,7 +22,7 @@
     }
     /* KPI cards */
     .kpi-grid {
-      display: grid; grid-template-columns: repeat(4,1fr);
+      display: grid; grid-template-columns: repeat(5,1fr);
       gap: var(--space-md); margin-bottom: var(--space-lg);
     }
     .kpi-card {
@@ -152,6 +152,13 @@
         <span class="status-dot"></span>
         Store Open · POS Online
       </div>
+      <div class="notification-wrapper" style="position:relative;margin-right:2px;">
+        <button class="btn btn-sm btn-secondary" id="low-stock-bell" onclick="toggleAlertDrawer()" title="Low Stock Alerts" style="position:relative;padding:6px 10px;background:rgba(255,255,255,0.85);border-color:#d5e8da;display:flex;align-items:center;gap:4px;">
+          <span class="material-icons" style="font-size:18px;color:#d97706;">notifications</span>
+          <span style="font-size:11px;font-weight:700;color:#92400e;">Alerts</span>
+          <span id="notification-badge" class="badge-count hidden" style="position:absolute;top:-5px;right:-5px;background:#ef4444;color:white;font-size:10px;font-weight:800;border-radius:10px;padding:1px 6px;border:2px solid white;animation:pulse 2s infinite;">0</span>
+        </button>
+      </div>
       <div class="user-chip">
         <div class="user-info">
           <div class="user-name">Admin</div>
@@ -178,6 +185,15 @@
         </a>
         <a href="/user" class="nav-link">
           <span class="material-icons">point_of_sale</span> Checkout &amp; Register POS
+        </a>
+        <a href="#supplier-management" class="nav-link" onclick="document.getElementById('supplier-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">local_shipping</span> Suppliers &amp; Purchasing
+        </a>
+        <a href="#batch-management" class="nav-link" onclick="document.getElementById('batch-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">layers</span> Batches &amp; Lot Matrix
+        </a>
+        <a href="#gst-management" class="nav-link" onclick="document.getElementById('gst-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">receipt_long</span> GST &amp; Invoices
         </a>
       </nav>
     </div>
@@ -216,16 +232,44 @@
             </p>
           </div>
           <div style="display:flex;gap:var(--space-sm);">
-            <button class="btn btn-secondary btn-sm">
+            <button class="btn btn-secondary btn-sm" onclick="showAuditLog()">
               <span class="material-icons">history</span> Stock Audit Log
             </button>
-            <button class="btn btn-secondary btn-sm">
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('batch-management').scrollIntoView({behavior:'smooth'})">
+              <span class="material-icons">layers</span> Batches &amp; Lots
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('gst-management').scrollIntoView({behavior:'smooth'})">
+              <span class="material-icons">receipt_long</span> GST &amp; Invoices
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="exportInventoryCsv()">
               <span class="material-icons">upload_file</span> Bulk CSV Import
             </button>
             <button class="btn btn-primary" onclick="openAddModal()">
               <span class="material-icons">add_circle</span> Add New Product
             </button>
           </div>
+        </div>
+      </div>
+
+      <div class="side-card mb-lg" id="sales-summary-card">
+        <div class="side-card-header"><div><div class="side-card-title">Live business summary</div><div style="font-size:11px;color:var(--outline);">Calculated from completed database sales</div></div><button class="btn btn-secondary btn-sm" onclick="loadDashboard()"><span class="material-icons">refresh</span> Refresh</button></div>
+        <div class="side-card-body" style="display:grid;grid-template-columns:repeat(4,1fr);gap:14px;"><div><div class="kpi-label">Revenue</div><strong id="sales-revenue">—</strong></div><div><div class="kpi-label">Orders</div><strong id="sales-orders">—</strong></div><div><div class="kpi-label">Customers</div><strong id="sales-customers">—</strong></div><div><div class="kpi-label">Est. gross profit</div><strong id="sales-profit">—</strong></div></div>
+      </div>
+
+      <!-- Low Stock Alert Banner -->
+      <div id="low-stock-banner" class="alert-banner hidden" style="background:#fffbeb;border:1px solid #fde68a;border-radius:12px;padding:12px 18px;margin-bottom:20px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 2px 8px rgba(245,158,11,0.08);">
+        <div style="display:flex;align-items:center;gap:12px;">
+          <div style="width:36px;height:36px;border-radius:8px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;">
+            <span class="material-icons" style="font-size:20px;">warning_amber</span>
+          </div>
+          <div>
+            <div style="font-size:13px;font-weight:700;color:#92400e;" id="banner-title">Low Stock Warning: Critical Items Detected</div>
+            <div style="font-size:11px;color:#b45309;" id="banner-sub">Products have breached safety reorder thresholds. Restock immediately to prevent stockouts.</div>
+          </div>
+        </div>
+        <div style="display:flex;gap:8px;">
+          <button class="btn btn-sm" style="background:#d97706;color:white;border:none;font-size:11px;font-weight:700;cursor:pointer;padding:6px 12px;border-radius:8px;" onclick="toggleAlertDrawer()">View Alerts (<span id="banner-count">0</span>)</button>
+          <button class="btn btn-sm btn-secondary" style="font-size:11px;cursor:pointer;" onclick="filterTableQuick('low')">Filter Catalog</button>
         </div>
       </div>
 
@@ -241,7 +285,7 @@
           <div class="kpi-value" id="kpi-total">—</div>
           <div class="kpi-sub" id="kpi-total-sub">Loading…</div>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card" onclick="filterTableQuick('low')" style="cursor:pointer;transition:transform .15s ease;" title="Click to filter low stock items">
           <div class="kpi-top">
             <div class="kpi-label">Low Stock Warning</div>
             <div class="kpi-icon" style="background:var(--warning-container);color:var(--warning);">
@@ -249,9 +293,9 @@
             </div>
           </div>
           <div class="kpi-value value-warning" id="kpi-low">—</div>
-          <div class="kpi-sub">Requires PO Dispatch</div>
+          <div class="kpi-sub">Click to filter table ➔</div>
         </div>
-        <div class="kpi-card">
+        <div class="kpi-card" onclick="filterTableQuick('out')" style="cursor:pointer;transition:transform .15s ease;" title="Click to filter depleted items">
           <div class="kpi-top">
             <div class="kpi-label">Depleted / Stockout</div>
             <div class="kpi-icon" style="background:var(--error-container);color:var(--error);">
@@ -259,7 +303,17 @@
             </div>
           </div>
           <div class="kpi-value value-error" id="kpi-out">—</div>
-          <div class="kpi-sub">Active Store Disruptions</div>
+          <div class="kpi-sub">Click to filter table ➔</div>
+        </div>
+        <div class="kpi-card" onclick="filterTableQuick('expiring')" style="cursor:pointer;transition:transform .15s ease;" title="Click to filter expiring and expired items">
+          <div class="kpi-top">
+            <div class="kpi-label">Expiry &amp; Waste Risk</div>
+            <div class="kpi-icon" style="background:#fee2e2;color:#dc2626;">
+              <span class="material-icons">event_busy</span>
+            </div>
+          </div>
+          <div class="kpi-value value-error" id="kpi-expiry">—</div>
+          <div class="kpi-sub" id="kpi-expiry-sub">Click to review ➔</div>
         </div>
         <div class="kpi-card">
           <div class="kpi-top">
@@ -298,6 +352,15 @@
             <option value="out">Out of Stock</option>
           </select>
         </div>
+        <div style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:var(--outline);">
+          EXPIRY:
+          <select class="form-input form-select" id="expiry-filter" onchange="filterTable()" style="width:auto;padding:7px 30px 7px 10px;font-size:12px;">
+            <option value="">All Expiry</option>
+            <option value="expired">Expired Only</option>
+            <option value="expiring">Expiring Soon (≤7d)</option>
+            <option value="fresh">Fresh (>7d)</option>
+          </select>
+        </div>
         <button class="btn btn-sm btn-ghost" onclick="loadItems()">
           <span class="material-icons" style="font-size:16px;">refresh</span>
         </button>
@@ -324,13 +387,14 @@
                     <th>Unit Price</th>
                     <th>In Stock</th>
                     <th>Min Threshold</th>
+                    <th>Expiry / Batch</th>
                     <th>Status</th>
                     <th>Last Restock</th>
                     <th></th>
                   </tr>
                 </thead>
                 <tbody id="inventory-body">
-                  <tr><td colspan="8" style="text-align:center;padding:40px;color:var(--outline);">Loading inventory…</td></tr>
+                  <tr><td colspan="9" style="text-align:center;padding:40px;color:var(--outline);">Loading inventory…</td></tr>
                 </tbody>
               </table>
             </div>
@@ -443,6 +507,182 @@
         </div>
       </div>
 
+      <section class="table-card mb-lg" id="stock-history" style="margin-top:var(--space-lg);">
+        <div class="table-header"><div><div class="table-title">Stock In / Stock Out History</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Immutable operational trail for receiving, sales, and adjustments</div></div><button class="btn btn-secondary btn-sm" onclick="loadStockHistory()"><span class="material-icons">refresh</span> Refresh</button></div>
+        <div style="display:flex;gap:10px;padding:0 var(--space-lg) var(--space-md);flex-wrap:wrap;"><select class="form-input form-select" id="history-product" onchange="loadStockHistory()" style="width:auto;min-width:190px;"><option value="">All products</option></select><select class="form-input form-select" id="history-direction" onchange="loadStockHistory()" style="width:auto;"><option value="">All movements</option><option value="in">Stock in</option><option value="out">Stock out</option></select></div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Date &amp; Time</th><th>Product</th><th>Direction</th><th>Quantity</th><th>Stock After</th><th>Reason</th><th>Reference</th></tr></thead><tbody id="stock-history-body"><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">Loading stock history…</td></tr></tbody></table></div>
+      </section>
+
+      <section class="table-card mb-lg" id="supplier-management" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div><div class="table-title">Supplier Management</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Maintain approved vendors and receiving contacts</div></div>
+          <div style="display:flex;gap:8px;"><button class="btn btn-secondary btn-sm" onclick="loadSuppliers()"><span class="material-icons">refresh</span> Refresh</button><button class="btn btn-primary btn-sm" onclick="openSupplierModal()"><span class="material-icons">add</span> Add Supplier</button></div>
+        </div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Supplier</th><th>Contact</th><th>Phone</th><th>Email</th><th>Address</th><th>Status</th><th></th></tr></thead><tbody id="supplier-body"><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">Loading supplier registry…</td></tr></tbody></table></div>
+      </section>
+
+      <section class="table-card mb-lg" id="purchase-orders">
+        <div class="table-header"><div><div class="table-title">Purchase Orders &amp; Receiving</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Stock increases only when received quantities are confirmed</div></div><button class="btn btn-primary btn-sm" onclick="openPurchaseOrderModal()"><span class="material-icons">post_add</span> Create PO</button></div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Lines / Progress</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody id="purchase-order-body"><tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">Loading purchase orders…</td></tr></tbody></table></div>
+      </section>
+
+      <!-- ═══ BATCH & LOT MATRIX (FEFO) ═══ -->
+      <section class="table-card mb-lg" id="batch-management" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title">Product Batches &amp; Lot Matrix (FEFO)</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Traceable lots with automated First-Expired, First-Out depletion, recall isolation, and unit purchase costs
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary btn-sm" onclick="loadBatches()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openAddBatchModal()">
+              <span class="material-icons">add_circle</span> Receive / Add Batch
+            </button>
+          </div>
+        </div>
+
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:0 var(--space-lg) var(--space-md);flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;">
+            <select class="form-input form-select" id="batch-filter-product" onchange="loadBatches()" style="width:auto;min-width:190px;">
+              <option value="">All Products</option>
+            </select>
+            <select class="form-input form-select" id="batch-filter-status" onchange="loadBatches()" style="width:auto;">
+              <option value="">All Statuses</option>
+              <option value="active" selected>Active Only</option>
+              <option value="depleted">Depleted</option>
+              <option value="recalled">Recalled / Quarantined</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:16px;font-size:12px;color:var(--outline);">
+            <span>Active Batches: <strong id="kpi-batch-active" style="color:var(--primary);">0</strong></span>
+            <span>Total Units: <strong id="kpi-batch-units" style="color:var(--on-surface);">0</strong></span>
+            <span>Recalled: <strong id="kpi-batch-recalled" style="color:var(--error);">0</strong></span>
+          </div>
+        </div>
+
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Batch / Lot #</th>
+                <th>Product</th>
+                <th>Available / Initial</th>
+                <th>Cost / Unit</th>
+                <th>Mfg Date</th>
+                <th>Expiry Date</th>
+                <th>Supplier</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="batch-body">
+              <tr><td colspan="9" style="text-align:center;padding:32px;color:var(--outline);">Loading batch matrix…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══ GST CONFIGURATION & INVOICE MANAGEMENT ═══ -->
+      <section class="table-card mb-lg" id="gst-management" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title">GST Configuration &amp; Tax Invoices</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Enterprise GST compliance, intra-state (CGST+SGST) vs inter-state (IGST), consecutive tax invoice ledger &amp; HSN reports
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary btn-sm" onclick="loadGstTaxReport(); loadInvoices();">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openGstConfigModal()">
+              <span class="material-icons">tune</span> Configure GST Settings
+            </button>
+          </div>
+        </div>
+
+        <!-- Store GST Configuration Banner Strip -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:12px var(--space-lg);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;align-items:center;gap:20px;flex-wrap:wrap;font-size:12px;">
+            <div><span style="color:var(--outline);">Store GSTIN:</span> <strong id="gst-disp-gstin" style="font-family:monospace;color:var(--primary);margin-left:4px;">—</strong></div>
+            <div><span style="color:var(--outline);">Legal Name:</span> <strong id="gst-disp-name" style="margin-left:4px;">—</strong></div>
+            <div><span style="color:var(--outline);">Jurisdiction:</span> <strong id="gst-disp-jurisdiction" style="margin-left:4px;">—</strong></div>
+            <div><span style="color:var(--outline);">Tax Mode:</span> <span id="gst-disp-mode" class="badge" style="background:#e0f2fe;color:#0284c7;font-weight:700;margin-left:4px;">—</span></div>
+          </div>
+        </div>
+
+        <!-- GSTR Telemetry Counters -->
+        <div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">Taxable Sales</div>
+            <div style="font-size:18px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="kpi-gst-taxable">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">Net base turnover</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">CGST (Intra-State)</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="kpi-gst-cgst">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">Central GST pool</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">SGST (Intra-State)</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="kpi-gst-sgst">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">State GST pool</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">IGST (Inter-State)</div>
+            <div style="font-size:18px;font-weight:800;color:#7c3aed;margin-top:4px;" id="kpi-gst-igst">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">Integrated interstate</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);letter-spacing:0.04em;">Total GST Collected</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="kpi-gst-total">₹0.00</div>
+            <div style="font-size:10px;color:var(--outline);margin-top:2px;">GSTR liability pool</div>
+          </div>
+        </div>
+
+        <!-- Filter bar -->
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:0 var(--space-lg) var(--space-md);flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="invoice-search" class="form-input" placeholder="Search Invoice # / GSTIN / Customer…" style="width:260px;font-size:12px;" oninput="filterInvoices()"/>
+            <select class="form-input form-select" id="invoice-filter-type" onchange="filterInvoices()" style="width:auto;font-size:12px;">
+              <option value="">All Invoice Types</option>
+              <option value="B2B_TAX_INVOICE">B2B Tax Invoices</option>
+              <option value="B2C_RETAIL_INVOICE">B2C Retail Invoices</option>
+            </select>
+          </div>
+          <div style="font-size:12px;color:var(--outline);">
+            <span>Total Invoices: <strong id="kpi-invoice-count" style="color:var(--on-surface);">0</strong></span>
+          </div>
+        </div>
+
+        <!-- Invoices Table -->
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Invoice #</th>
+                <th>Date &amp; Time</th>
+                <th>Recipient / GSTIN</th>
+                <th>Type</th>
+                <th>Taxable Value</th>
+                <th>CGST</th>
+                <th>SGST</th>
+                <th>IGST</th>
+                <th>Grand Total</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="invoices-body">
+              <tr><td colspan="10" style="text-align:center;padding:32px;color:var(--outline);">Loading invoice ledger…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -483,15 +723,50 @@
             </div>
           </div>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Category</label>
+            <select class="form-input form-select" id="new-item-cat">
+              <option>Staples</option>
+              <option>Oils</option>
+              <option>Cleaning</option>
+              <option>Beverages</option>
+              <option>Dairy</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Batch / Lot #</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">qr_code</span>
+              <input class="form-input" type="text" id="new-item-batch" placeholder="e.g. BATCH-2026-A" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Expiry Date</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
+              <input class="form-input" type="date" id="new-item-expiry" style="padding-left:40px;"/>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">HSN / SAC Code</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">tag</span>
+              <input class="form-input" type="text" id="new-item-hsn" placeholder="e.g. 1006" value="1006" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
         <div class="form-group">
-          <label class="form-label">Category</label>
-          <select class="form-input form-select" id="new-item-cat">
-            <option>Staples</option>
-            <option>Oils</option>
-            <option>Cleaning</option>
-            <option>Beverages</option>
-            <option>Dairy</option>
-            <option>Other</option>
+          <label class="form-label">GST Tax Rate (%)</label>
+          <select class="form-input form-select" id="new-item-gst">
+            <option value="0">0% (Nil / Exempt)</option>
+            <option value="5" selected>5% (Staples / Groceries)</option>
+            <option value="12">12% (Processed Foods)</option>
+            <option value="18">18% (Standard Retail)</option>
+            <option value="28">28% (Luxury Goods)</option>
           </select>
         </div>
         <div id="add-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
@@ -543,15 +818,50 @@
             </div>
           </div>
         </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Category</label>
+            <select class="form-input form-select" id="edit-item-cat">
+              <option>Staples</option>
+              <option>Oils</option>
+              <option>Cleaning</option>
+              <option>Beverages</option>
+              <option>Dairy</option>
+              <option>Other</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Batch / Lot #</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">qr_code</span>
+              <input class="form-input" type="text" id="edit-item-batch" placeholder="e.g. BATCH-2026-A" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Expiry Date</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">calendar_today</span>
+              <input class="form-input" type="date" id="edit-item-expiry" style="padding-left:40px;"/>
+            </div>
+          </div>
+          <div class="form-group">
+            <label class="form-label">HSN / SAC Code</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">tag</span>
+              <input class="form-input" type="text" id="edit-item-hsn" placeholder="e.g. 1006" style="padding-left:40px;"/>
+            </div>
+          </div>
+        </div>
         <div class="form-group">
-          <label class="form-label">Category</label>
-          <select class="form-input form-select" id="edit-item-cat">
-            <option>Staples</option>
-            <option>Oils</option>
-            <option>Cleaning</option>
-            <option>Beverages</option>
-            <option>Dairy</option>
-            <option>Other</option>
+          <label class="form-label">GST Tax Rate (%)</label>
+          <select class="form-input form-select" id="edit-item-gst">
+            <option value="0">0% (Nil / Exempt)</option>
+            <option value="5">5% (Staples / Groceries)</option>
+            <option value="12">12% (Processed Foods)</option>
+            <option value="18">18% (Standard Retail)</option>
+            <option value="28">28% (Luxury Goods)</option>
           </select>
         </div>
         <div id="edit-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
@@ -565,13 +875,266 @@
     </div>
   </div>
 
+  <div class="modal-overlay" id="supplier-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeSupplierModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;"><div style="width:42px;height:42px;border-radius:10px;background:#e8f5ec;display:flex;align-items:center;justify-content:center;"><span class="material-icons" style="color:var(--primary);font-size:22px;">local_shipping</span></div><div><div class="modal-title" id="supplier-modal-title" style="margin-bottom:0;">Add Supplier</div><div style="font-size:12px;color:var(--outline);">Approved vendor and purchasing contact</div></div></div>
+      <input type="hidden" id="supplier-id"/>
+      <div style="display:flex;flex-direction:column;gap:13px;">
+        <div class="form-group"><label class="form-label">Supplier / Company Name <span style="color:var(--error);">*</span></label><input class="form-input" id="supplier-name" maxlength="120" placeholder="e.g., FreshFields Distributors"/></div>
+        <div class="form-group"><label class="form-label">Contact Person</label><input class="form-input" id="supplier-contact" maxlength="100" placeholder="Receiving or sales contact"/></div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Phone</label><input class="form-input" id="supplier-phone" type="tel" maxlength="30" placeholder="+91 98765 43210"/></div><div class="form-group"><label class="form-label">Email</label><input class="form-input" id="supplier-email" type="email" maxlength="120" placeholder="orders@supplier.com"/></div></div>
+        <div class="form-group"><label class="form-label">Business Address</label><textarea class="form-input" id="supplier-address" rows="2" maxlength="255" placeholder="Warehouse, street, city"></textarea></div>
+        <div id="supplier-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full btn-lg" id="supplier-save-btn" onclick="saveSupplier()"><span class="material-icons">save</span> Save Supplier</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-overlay" id="purchase-order-modal"><div class="modal"><button class="modal-close" onclick="closePurchaseOrderModal()"><span class="material-icons" style="font-size:18px;">close</span></button><div class="modal-title">Create Purchase Order</div><p style="font-size:12px;color:var(--outline);margin:4px 0 16px;">Create an order; inventory remains unchanged until receiving.</p><div style="display:flex;flex-direction:column;gap:13px;"><div class="form-group"><label class="form-label">Supplier</label><select class="form-input form-select" id="po-supplier"></select></div><div class="form-group"><label class="form-label">Product</label><select class="form-input form-select" id="po-product"></select></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Ordered Quantity</label><input class="form-input" id="po-qty" type="number" min="1" value="1"/></div><div class="form-group"><label class="form-label">Unit Cost (₹)</label><input class="form-input" id="po-cost" type="number" min="0" step="0.01" value="0"/></div></div><div class="form-group"><label class="form-label">Notes</label><input class="form-input" id="po-notes" maxlength="255" placeholder="Optional supplier reference"/></div><div id="po-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div><button class="btn btn-primary btn-full" onclick="createPurchaseOrder()"><span class="material-icons">post_add</span> Create Purchase Order</button></div></div></div>
+
+  <!-- ═══ ADD PRODUCT BATCH MODAL ═══ -->
+  <div class="modal-overlay" id="add-batch-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeAddBatchModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#e0f2fe;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#0284c7;font-size:22px;">layers</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Receive / Add Product Batch</div>
+          <div style="font-size:12px;color:var(--outline);">Add a distinct lot with manufacturing and expiration tracking</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label">Product <span style="color:var(--error);">*</span></label>
+          <select class="form-input form-select" id="new-batch-product"></select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Batch / Lot Number <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="new-batch-number" placeholder="e.g., LOT-2026-X01"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Quantity (Units) <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="new-batch-qty" type="number" min="1" value="10"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Unit Cost (₹)</label>
+            <input class="form-input" id="new-batch-cost" type="number" min="0" step="0.01" value="0.00"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Supplier Name</label>
+            <input class="form-input" id="new-batch-supplier" placeholder="e.g. Apex Agri"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Manufacturing Date</label>
+            <input class="form-input" id="new-batch-mfg" type="date"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Expiry Date</label>
+            <input class="form-input" id="new-batch-expiry" type="date"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Notes</label>
+          <input class="form-input" id="new-batch-notes" maxlength="255" placeholder="Delivery container, cold-chain tag, or bay"/>
+        </div>
+        <div id="new-batch-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full btn-lg" id="new-batch-btn" onclick="saveNewBatch()">
+          <span class="material-icons">save</span> Create Batch &amp; Increment Stock
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ ADJUST BATCH MODAL ═══ -->
+  <div class="modal-overlay" id="adjust-batch-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeAdjustBatchModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#b45309;font-size:22px;">tune</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Adjust Batch Quantity</div>
+          <div style="font-size:12px;color:var(--outline);" id="adjust-batch-subtitle">Modify lot count and log audit change</div>
+        </div>
+      </div>
+      <input type="hidden" id="adjust-batch-id"/>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label">Batch Information</label>
+          <div id="adjust-batch-info" style="font-size:13px;font-weight:600;padding:10px;background:#f8fafc;border-radius:8px;border:1px solid #e2e8f0;"></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">New Batch Quantity <span style="color:var(--error);">*</span></label>
+          <input class="form-input" id="adjust-batch-qty" type="number" min="0"/>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reason for Adjustment <span style="color:var(--error);">*</span></label>
+          <input class="form-input" id="adjust-batch-reason" placeholder="e.g., Physical count discrepancy, damaged container"/>
+        </div>
+        <div id="adjust-batch-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full btn-lg" id="adjust-batch-btn" onclick="saveAdjustBatch()">
+          <span class="material-icons">save</span> Apply Adjustment
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ LOW STOCK & EXPIRY NOTIFICATION DRAWER / MODAL ═══ -->
+  <div class="modal-overlay" id="alert-drawer-modal">
+    <div class="modal" style="max-width:620px; max-height:88vh; display:flex; flex-direction:column; overflow:hidden;">
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:14px;margin-bottom:12px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:38px;height:38px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;color:#b45309;" id="drawer-header-icon">
+            <span class="material-icons" style="font-size:22px;">notifications_active</span>
+          </div>
+          <div>
+            <div class="modal-title" style="margin-bottom:2px;font-size:16px;" id="drawer-header-title">Store Telemetry &amp; Alerts</div>
+            <div style="font-size:11px;color:var(--outline);"><span id="drawer-alert-count">0</span> total warnings requiring manager action</div>
+          </div>
+        </div>
+        <button class="modal-close" onclick="toggleAlertDrawer()" style="position:static;"><span class="material-icons" style="font-size:18px;">close</span></button>
+      </div>
+
+      <!-- Drawer Tabs -->
+      <div style="display:flex;gap:8px;margin-bottom:12px;background:#f1f5f9;padding:4px;border-radius:8px;">
+        <button id="alert-tab-low" class="btn btn-sm" style="flex:1;background:white;color:var(--primary);font-weight:700;border:1px solid #cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,0.05);" onclick="switchAlertTab('low')">
+          <span class="material-icons" style="font-size:15px;margin-right:4px;">warning_amber</span> Low Stock (<span id="drawer-low-count">0</span>)
+        </button>
+        <button id="alert-tab-exp" class="btn btn-sm btn-ghost" style="flex:1;color:var(--outline);font-weight:600;" onclick="switchAlertTab('expiry')">
+          <span class="material-icons" style="font-size:15px;margin-right:4px;">event_busy</span> Expiry Risk (<span id="drawer-exp-count">0</span>)
+        </button>
+      </div>
+
+      <div id="drawer-alerts-list" style="flex:1;overflow-y:auto;padding-right:4px;display:flex;flex-direction:column;gap:10px;">
+        <!-- Populated dynamically -->
+      </div>
+
+      <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
+        <span style="font-size:11px;color:var(--outline);"><span class="badge-dot badge-dot-error" style="display:inline-block;margin-right:4px;"></span>Live Telemetry Monitoring</span>
+        <button class="btn btn-secondary btn-sm" onclick="toggleAlertDrawer()">Close</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ GST CONFIGURATION MODAL ═══ -->
+  <div class="modal-overlay" id="gst-config-modal">
+    <div class="modal" style="max-width:650px;">
+      <button class="modal-close" onclick="closeGstConfigModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#e0f2fe;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#0284c7;font-size:22px;">settings_suggest</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Enterprise GST &amp; Tax Settings</div>
+          <div style="font-size:12px;color:var(--outline);">Manage legal GSTIN, state jurisdiction, tax mode, and invoice numbering</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Legal Store Name <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-name" placeholder="e.g. GroceryPro Supermart Private Limited" maxlength="120"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Store GSTIN (15 Digits) <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-gstin" placeholder="e.g. 29AABCU9603R1ZM" maxlength="15" style="text-transform:uppercase;font-family:monospace;"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Store Address</label>
+          <input class="form-input" id="gst-cfg-store-address" placeholder="e.g. 104 MG Road, Brigade Junction, Bengaluru" maxlength="255"/>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Jurisdiction State <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-state" placeholder="e.g. Karnataka" maxlength="50"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">2-Digit State Code <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="gst-cfg-store-state-code" placeholder="e.g. 29" maxlength="2"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Tax Calculation Mode</label>
+            <select class="form-input form-select" id="gst-cfg-tax-mode">
+              <option value="inclusive">Inclusive (MRP Shelf Price includes GST)</option>
+              <option value="exclusive">Exclusive (GST added on top of Shelf Price)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Default GST Rate (%)</label>
+            <select class="form-input form-select" id="gst-cfg-default-rate">
+              <option value="0">0%</option>
+              <option value="5" selected>5%</option>
+              <option value="12">12%</option>
+              <option value="18">18%</option>
+              <option value="28">28%</option>
+            </select>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Invoice Prefix</label>
+            <input class="form-input" id="gst-cfg-invoice-prefix" placeholder="INV" maxlength="10"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Next Sequence #</label>
+            <input class="form-input" id="gst-cfg-next-number" type="number" min="1" placeholder="1"/>
+          </div>
+        </div>
+        <div id="gst-cfg-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
+          <span class="material-icons" style="font-size:16px;">error_outline</span>
+          <span id="gst-cfg-error-text"></span>
+        </div>
+        <button class="btn btn-primary btn-full btn-lg" id="gst-cfg-save-btn" onclick="saveGstConfig()">
+          <span class="material-icons">save</span> Update GST Configuration
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ VIEW INVOICE MODAL ═══ -->
+  <div class="modal-overlay" id="view-invoice-modal">
+    <div class="modal" style="max-width:760px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;">
+      <div style="display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #e2e8f0;padding-bottom:12px;margin-bottom:14px;">
+        <div style="display:flex;align-items:center;gap:10px;">
+          <div style="width:38px;height:38px;border-radius:10px;background:#e8f5ec;display:flex;align-items:center;justify-content:center;color:var(--primary);">
+            <span class="material-icons" style="font-size:22px;">receipt_long</span>
+          </div>
+          <div>
+            <div class="modal-title" style="margin-bottom:2px;" id="inv-modal-title">Tax Invoice</div>
+            <div style="font-size:11px;color:var(--outline);" id="inv-modal-subtitle">Details &amp; HSN Breakdown</div>
+          </div>
+        </div>
+        <button class="modal-close" onclick="closeViewInvoiceModal()" style="position:static;"><span class="material-icons" style="font-size:18px;">close</span></button>
+      </div>
+      <div id="inv-modal-content" style="flex:1;overflow-y:auto;padding-right:4px;">
+        <!-- Populated dynamically -->
+      </div>
+      <div style="border-top:1px solid #e2e8f0;padding-top:14px;margin-top:14px;display:flex;justify-content:space-between;align-items:center;">
+        <button class="btn btn-secondary btn-sm" onclick="closeViewInvoiceModal()">Close</button>
+        <button class="btn btn-primary btn-sm" id="inv-modal-print-btn" onclick="openPrintableInvoice()">
+          <span class="material-icons">print</span> Open / Print Official Tax Invoice
+        </button>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast container -->
   <div class="toast-container" id="toast-container"></div>
 
   <script>
     const EMOJI_MAP = { rice:'🌾', wheat:'🌿', flour:'🍞', oil:'🫙', daal:'🫘', soap:'🧼', surf:'🧺' };
-    const CAT_MAP = { rice:'Staples', wheat:'Staples', flour:'Staples', daal:'Staples', oil:'Oils', soap:'Cleaning', surf:'Cleaning' };
-    const MIN_THRESHOLD = 3;
     const SKU_MAP = {};
 
     let allItems = [];
@@ -590,21 +1153,47 @@
           SKU_MAP[item.name] = `SKU-${(i+1080)}`;
         }
       });
+      const historyProduct = document.getElementById('history-product');
+      if (historyProduct) {
+        const selected = historyProduct.value;
+        historyProduct.innerHTML = '<option value="">All products</option>' + allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+        historyProduct.value = selected;
+      }
+      const batchFilterProd = document.getElementById('batch-filter-product');
+      if (batchFilterProd) {
+        const sel = batchFilterProd.value;
+        batchFilterProd.innerHTML = '<option value="">All Products</option>' + allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+        batchFilterProd.value = sel;
+      }
+      const newBatchProd = document.getElementById('new-batch-product');
+      if (newBatchProd) {
+        newBatchProd.innerHTML = allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+      }
       updateKPIs();
       filterTable();
+      fetchAlerts();
     }
 
     /* ── KPI update ── */
     function updateKPIs() {
       const total = allItems.length;
-      const low = allItems.filter(i => i.stock > 0 && i.stock <= MIN_THRESHOLD).length;
+      const low = allItems.filter(i => i.stock > 0 && i.stock <= Number(i.min_stock ?? 3)).length;
       const out = allItems.filter(i => i.stock === 0).length;
+      const atRiskExpiry = allItems.filter(i => (i.expiry_status === 'EXPIRED' || i.expiry_status === 'EXPIRING_SOON') && i.stock > 0);
+      const expiredCount = allItems.filter(i => i.expiry_status === 'EXPIRED' && i.stock > 0).length;
       const value = allItems.reduce((s, i) => s + i.stock * i.price, 0);
 
       document.getElementById('kpi-total').textContent = total;
       document.getElementById('kpi-total-sub').textContent = `+${total} this cycle · 99.2% shelf health`;
       document.getElementById('kpi-low').textContent = low;
       document.getElementById('kpi-out').textContent = out;
+      const expKpi = document.getElementById('kpi-expiry');
+      if (expKpi) {
+        expKpi.textContent = atRiskExpiry.length;
+        document.getElementById('kpi-expiry-sub').textContent = expiredCount > 0
+          ? `${expiredCount} expired · immediate action`
+          : `${atRiskExpiry.length} expiring soon (≤7d)`;
+      }
       document.getElementById('kpi-value').textContent = `₹${value.toFixed(2)}`;
       document.getElementById('total-items').textContent = total;
     }
@@ -614,13 +1203,22 @@
       const q = document.getElementById('admin-search').value.trim().toLowerCase();
       const cat = document.getElementById('cat-filter').value;
       const status = document.getElementById('status-filter').value;
+      const expFilter = document.getElementById('expiry-filter') ? document.getElementById('expiry-filter').value : '';
 
       filteredItems = allItems.filter(item => {
-        const matchQ = !q || item.name.includes(q) || (SKU_MAP[item.name]||'').toLowerCase().includes(q);
-        const matchCat = !cat || (CAT_MAP[item.name]||'Other') === cat;
+        const matchQ = !q || item.name.includes(q) || (SKU_MAP[item.name]||'').toLowerCase().includes(q) || (item.batch_number||'').toLowerCase().includes(q);
+        const matchCat = !cat || (item.category || 'General') === cat;
         const st = getStatus(item);
         const matchStatus = !status || st === status;
-        return matchQ && matchCat && matchStatus;
+        let matchExp = true;
+        if (expFilter === 'expired') {
+          matchExp = item.expiry_status === 'EXPIRED';
+        } else if (expFilter === 'expiring') {
+          matchExp = item.expiry_status === 'EXPIRING_SOON' || item.expiry_status === 'EXPIRED';
+        } else if (expFilter === 'fresh') {
+          matchExp = item.expiry_status === 'GOOD';
+        }
+        return matchQ && matchCat && matchStatus && matchExp;
       });
       currentPage = 1;
       renderTable();
@@ -628,7 +1226,7 @@
 
     function getStatus(item) {
       if (item.stock === 0) return 'out';
-      if (item.stock <= MIN_THRESHOLD) return 'low';
+      if (item.stock <= Number(item.min_stock ?? 3)) return 'low';
       return 'ok';
     }
 
@@ -645,7 +1243,7 @@
       document.getElementById('display-range').textContent = total === 0 ? '0' : `${start+1}–${end}`;
 
       if (!pageItems.length) {
-        body.innerHTML = `<tr><td colspan="8" style="text-align:center;padding:40px;color:var(--outline);">
+        body.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:40px;color:var(--outline);">
           <span class="material-icons" style="font-size:28px;opacity:.4;display:block;margin:0 auto 8px;">search_off</span>
           No items match your filters.
         </td></tr>`;
@@ -659,9 +1257,19 @@
         const stBadges = { ok:'badge-success', low:'badge-warning', out:'badge-error' };
         const emoji = EMOJI_MAP[item.name] || '🛒';
         const sku = SKU_MAP[item.name] || '—';
-        const cat = CAT_MAP[item.name] || 'Other';
+        const cat = item.category || 'General';
         const stockClass = { ok:'ok', low:'low', out:'out' }[st];
         const restockDates = { rice:'Today, 06:15 AM', wheat:'Yesterday, 10:00 AM', flour:'Yesterday, 04:30 AM', oil:'2 days ago', daal:'Oct 28, 08:00 AM', soap:'Oct 27, 02:20 PM', surf:'Oct 26, 09:00 AM' };
+
+        let expBadge = '<span style="font-size:11px;color:var(--outline);">No Expiry</span>';
+        if (item.expiry_status === 'EXPIRED') {
+          expBadge = `<span class="badge badge-error" style="font-size:10px;padding:2px 6px;"><span class="badge-dot badge-dot-error"></span>Expired (${Math.abs(item.days_to_expiry)}d)</span>`;
+        } else if (item.expiry_status === 'EXPIRING_SOON') {
+          expBadge = `<span class="badge badge-warning" style="font-size:10px;padding:2px 6px;"><span class="badge-dot badge-dot-warning"></span>Exp: ${item.expiry_date} (${item.days_to_expiry}d)</span>`;
+        } else if (item.expiry_date) {
+          expBadge = `<span class="badge badge-success" style="font-size:10px;padding:2px 6px;">Exp: ${item.expiry_date}</span>`;
+        }
+        const batchBadge = item.batch_number ? `<div style="font-size:10px;color:var(--outline);margin-top:2px;font-family:monospace;">Lot: ${item.batch_number}</div>` : '';
 
         return `<tr id="row-${item.name}" onclick="selectItem('${item.name}')" style="cursor:pointer;" ${selectedItem===item.name?'class="selected-row"':''}>
           <td>
@@ -669,14 +1277,15 @@
               <div class="prod-thumb">${emoji}</div>
               <div>
                 <div class="prod-name">${capitalize(item.name)}</div>
-                <div class="prod-sku">${sku} · PLU #${4000+allItems.indexOf(item)}</div>
+                <div class="prod-sku">${sku} · EAN ${item.barcode || 'Pending'} · PLU #${4000+allItems.indexOf(item)}</div>
               </div>
             </div>
           </td>
           <td><span class="badge badge-neutral">${cat}</span></td>
           <td style="font-weight:700;">₹${item.price.toFixed(2)}<span style="font-size:10px;font-weight:500;color:var(--outline);">/unit</span></td>
           <td><span class="stock-num ${stockClass}">${item.stock}</span></td>
-          <td style="color:var(--outline);font-size:12px;">${MIN_THRESHOLD}</td>
+          <td style="color:var(--outline);font-size:12px;">${item.min_stock ?? 3}</td>
+          <td><div>${expBadge}${batchBadge}</div></td>
           <td><span class="badge ${stBadges[st]}"><span class="badge-dot badge-dot-${st==='ok'?'success':st==='low'?'warning':'error'}"></span>${stLabels[st]}</span></td>
           <td style="font-size:11px;color:var(--outline);">${restockDates[item.name]||'N/A'}</td>
           <td>
@@ -753,7 +1362,7 @@
 
       const res = await fetch('/api/admin/stock', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({item: selectedItem, qty})
+        body: JSON.stringify({item: selectedItem, qty, reason: document.getElementById('adj-reason').value, reference: document.getElementById('adj-memo').value.trim()})
       });
       const data = await res.json();
 
@@ -769,8 +1378,25 @@
       }
     }
 
+    const HSN_DEFAULTS = {
+      'Staples': { hsn: '1006', gst: 5 },
+      'Oils': { hsn: '1509', gst: 5 },
+      'Cleaning': { hsn: '3401', gst: 18 },
+      'Beverages': { hsn: '2202', gst: 18 },
+      'Dairy': { hsn: '0401', gst: 5 },
+      'Other': { hsn: '2106', gst: 12 }
+    };
+
     /* ── Add item ── */
-    function openAddModal() { document.getElementById('add-modal').classList.add('open'); }
+    function openAddModal() {
+      const cat = document.getElementById('new-item-cat').value;
+      const def = HSN_DEFAULTS[cat];
+      if (def) {
+        if (!document.getElementById('new-item-hsn').value) document.getElementById('new-item-hsn').value = def.hsn;
+        document.getElementById('new-item-gst').value = def.gst;
+      }
+      document.getElementById('add-modal').classList.add('open');
+    }
     function closeAddModal() { document.getElementById('add-modal').classList.remove('open'); }
 
     async function addItem() {
@@ -778,6 +1404,10 @@
       const qty = parseInt(document.getElementById('new-item-qty').value);
       const price = parseFloat(document.getElementById('new-item-price').value);
       const cat = document.getElementById('new-item-cat').value;
+      const batch = document.getElementById('new-item-batch') ? document.getElementById('new-item-batch').value.trim() : '';
+      const expiry = document.getElementById('new-item-expiry') ? document.getElementById('new-item-expiry').value.trim() : '';
+      const hsn = document.getElementById('new-item-hsn') ? document.getElementById('new-item-hsn').value.trim() : '';
+      const gstRate = document.getElementById('new-item-gst') ? parseFloat(document.getElementById('new-item-gst').value) : 5.0;
       const errBox = document.getElementById('add-error');
       const errText = document.getElementById('add-error-text');
       errBox.classList.add('hidden');
@@ -792,7 +1422,16 @@
 
       const res = await fetch('/api/admin/add_item', {
         method:'POST', headers:{'Content-Type':'application/json'},
-        body: JSON.stringify({item: name, qty, price, category: cat})
+        body: JSON.stringify({
+          item: name,
+          qty,
+          price,
+          category: cat,
+          batch_number: batch || null,
+          expiry_date: expiry || null,
+          hsn_code: hsn || null,
+          gst_rate: isNaN(gstRate) ? 5.0 : gstRate
+        })
       });
       const data = await res.json();
 
@@ -805,6 +1444,10 @@
         document.getElementById('new-item-name').value = '';
         document.getElementById('new-item-qty').value = '';
         document.getElementById('new-item-price').value = '';
+        if (document.getElementById('new-item-batch')) document.getElementById('new-item-batch').value = '';
+        if (document.getElementById('new-item-expiry')) document.getElementById('new-item-expiry').value = '';
+        if (document.getElementById('new-item-hsn')) document.getElementById('new-item-hsn').value = '1006';
+        if (document.getElementById('new-item-gst')) document.getElementById('new-item-gst').value = '5';
         await loadItems();
       } else {
         errText.textContent = data.message;
@@ -822,6 +1465,10 @@
       document.getElementById('edit-item-price').value = item.price;
       const catSelect = document.getElementById('edit-item-cat');
       if (catSelect) catSelect.value = item.category || 'General';
+      if (document.getElementById('edit-item-batch')) document.getElementById('edit-item-batch').value = item.batch_number || '';
+      if (document.getElementById('edit-item-expiry')) document.getElementById('edit-item-expiry').value = item.expiry_date || '';
+      if (document.getElementById('edit-item-hsn')) document.getElementById('edit-item-hsn').value = item.hsn_code || '';
+      if (document.getElementById('edit-item-gst')) document.getElementById('edit-item-gst').value = (item.gst_rate !== undefined && item.gst_rate !== null) ? item.gst_rate : 5;
       document.getElementById('edit-error').classList.add('hidden');
       document.getElementById('edit-modal').classList.add('open');
     }
@@ -836,6 +1483,10 @@
       const qty = parseInt(document.getElementById('edit-item-qty').value);
       const price = parseFloat(document.getElementById('edit-item-price').value);
       const category = document.getElementById('edit-item-cat').value;
+      const batch = document.getElementById('edit-item-batch') ? document.getElementById('edit-item-batch').value.trim() : '';
+      const expiry = document.getElementById('edit-item-expiry') ? document.getElementById('edit-item-expiry').value.trim() : '';
+      const hsn = document.getElementById('edit-item-hsn') ? document.getElementById('edit-item-hsn').value.trim() : '';
+      const gstRate = document.getElementById('edit-item-gst') ? parseFloat(document.getElementById('edit-item-gst').value) : 5.0;
       const errBox = document.getElementById('edit-error');
       const errText = document.getElementById('edit-error-text');
       errBox.classList.add('hidden');
@@ -852,7 +1503,16 @@
         const res = await fetch(`/api/admin/product/${encodeURIComponent(origName)}`, {
           method: 'PUT',
           headers: {'Content-Type': 'application/json'},
-          body: JSON.stringify({new_name: newName, stock: qty, price: price, category: category})
+          body: JSON.stringify({
+            new_name: newName,
+            stock: qty,
+            price: price,
+            category: category,
+            batch_number: batch || null,
+            expiry_date: expiry || null,
+            hsn_code: hsn || null,
+            gst_rate: isNaN(gstRate) ? 5.0 : gstRate
+          })
         });
         const data = await res.json();
         btn.disabled = false;
@@ -915,6 +1575,471 @@
       window.location.href = '/';
     }
 
+    async function loadDashboard() {
+      try {
+        const res = await fetch('/api/admin/dashboard'); const data = await res.json();
+        if (!data.success) throw new Error(data.message);
+        const d = data.dashboard;
+        document.getElementById('sales-revenue').textContent = `₹${Number(d.total_revenue).toFixed(2)}`;
+        document.getElementById('sales-orders').textContent = d.total_orders;
+        document.getElementById('sales-customers').textContent = d.total_customers;
+        document.getElementById('sales-profit').textContent = `₹${Number(d.estimated_gross_profit).toFixed(2)}`;
+      } catch (_) { showToast('Unable to refresh business summary.', 'error'); }
+    }
+
+    async function showAuditLog() {
+      document.getElementById('stock-history').scrollIntoView({behavior:'smooth'});
+      loadStockHistory();
+    }
+
+    async function loadStockHistory() {
+      const body = document.getElementById('stock-history-body');
+      const product = document.getElementById('history-product').value;
+      const direction = document.getElementById('history-direction').value;
+      try {
+        const params = new URLSearchParams({limit:'100'}); if (product) params.set('product', product); if (direction) params.set('direction', direction);
+        const res = await fetch(`/api/admin/inventory/movements?${params}`); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load stock history.');
+        const labels = {opening:'Opening stock', adjustment:'Manual adjustment', sale:'Completed sale', purchase_receipt:'Purchase receipt'};
+        body.innerHTML = data.movements.length ? data.movements.map(m => {
+          const incoming = m.quantity_delta > 0;
+          return `<tr><td>${supplierEscape(m.created_at)}</td><td><strong>${supplierEscape(capitalize(m.product_name))}</strong></td><td><span class="badge ${incoming ? 'badge-success' : 'badge-error'}">${incoming ? 'STOCK IN' : 'STOCK OUT'}</span></td><td style="font-weight:800;color:${incoming ? 'var(--primary)' : 'var(--error)'};">${incoming ? '+' : ''}${m.quantity_delta}</td><td>${m.quantity_after}</td><td>${supplierEscape(m.reason || labels[m.movement_type] || m.movement_type)}</td><td>${supplierEscape(m.reference) || '—'}</td></tr>`;
+        }).join('') : '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">No stock movements match these filters.</td></tr>';
+      } catch (error) { body.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`; }
+    }
+
+    function exportInventoryCsv() {
+      const header = ['SKU','Product','Category','Selling price','Purchase cost','Stock','Minimum stock','Barcode'];
+      const lines = allItems.map(i => [i.sku || '', i.name, i.category || '', i.price, i.purchase_cost || 0, i.stock, i.min_stock ?? 3, i.barcode || ''].map(v => `"${String(v).replaceAll('"','""')}"`).join(','));
+      const blob = new Blob([[header.join(','), ...lines].join('\n')], {type:'text/csv;charset=utf-8'});
+      const link = Object.assign(document.createElement('a'), {href:URL.createObjectURL(blob), download:'grocerypro_inventory.csv'}); link.click(); URL.revokeObjectURL(link.href);
+    }
+
+    let suppliers = [];
+    const supplierField = (id) => document.getElementById(id);
+
+    function supplierEscape(value) {
+      const node = document.createElement('div'); node.textContent = value || ''; return node.innerHTML;
+    }
+
+    async function loadSuppliers() {
+      const body = supplierField('supplier-body');
+      try {
+        const res = await fetch('/api/admin/suppliers'); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load suppliers.');
+        suppliers = data.suppliers || [];
+        if (!suppliers.length) {
+          body.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">No suppliers registered. Add a supplier before receiving stock.</td></tr>';
+          return;
+        }
+        body.innerHTML = suppliers.map(s => `<tr>
+          <td><strong>${supplierEscape(s.name)}</strong></td><td>${supplierEscape(s.contact_name) || '—'}</td><td>${supplierEscape(s.phone) || '—'}</td><td>${supplierEscape(s.email) || '—'}</td><td style="max-width:180px;white-space:normal;">${supplierEscape(s.address) || '—'}</td>
+          <td><span class="badge ${s.is_active ? 'badge-success' : 'badge-neutral'}">${s.is_active ? 'ACTIVE' : 'INACTIVE'}</span></td>
+          <td style="white-space:nowrap;"><button class="select-btn" onclick="openSupplierModal(${s.id})">Edit</button> ${s.is_active ? `<button class="select-btn" style="color:var(--error);margin-left:5px;" onclick="deactivateSupplier(${s.id})">Deactivate</button>` : ''}</td>
+        </tr>`).join('');
+      } catch (error) {
+        body.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`;
+      }
+    }
+
+    function openSupplierModal(id = null) {
+      const supplier = id ? suppliers.find(s => s.id === id) : null;
+      supplierField('supplier-id').value = supplier ? supplier.id : '';
+      supplierField('supplier-modal-title').textContent = supplier ? 'Edit Supplier' : 'Add Supplier';
+      supplierField('supplier-name').value = supplier?.name || '';
+      supplierField('supplier-contact').value = supplier?.contact_name || '';
+      supplierField('supplier-phone').value = supplier?.phone || '';
+      supplierField('supplier-email').value = supplier?.email || '';
+      supplierField('supplier-address').value = supplier?.address || '';
+      supplierField('supplier-error').classList.add('hidden');
+      supplierField('supplier-modal').classList.add('open');
+      supplierField('supplier-name').focus();
+    }
+    function closeSupplierModal() { supplierField('supplier-modal').classList.remove('open'); }
+
+    async function saveSupplier() {
+      const id = supplierField('supplier-id').value;
+      const payload = {name: supplierField('supplier-name').value.trim(), contact_name: supplierField('supplier-contact').value.trim(), phone: supplierField('supplier-phone').value.trim(), email: supplierField('supplier-email').value.trim(), address: supplierField('supplier-address').value.trim()};
+      const error = supplierField('supplier-error');
+      if (!payload.name) { error.textContent = 'Supplier name is required.'; error.classList.remove('hidden'); return; }
+      const button = supplierField('supplier-save-btn'); button.disabled = true;
+      try {
+        const res = await fetch(id ? `/api/admin/suppliers/${id}` : '/api/admin/suppliers', {method: id ? 'PUT' : 'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(payload)});
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to save supplier.');
+        closeSupplierModal(); showToast(data.message || 'Supplier saved.', 'success'); await loadSuppliers();
+      } catch (exception) { error.textContent = exception.message; error.classList.remove('hidden'); }
+      finally { button.disabled = false; }
+    }
+
+    async function deactivateSupplier(id) {
+      const supplier = suppliers.find(s => s.id === id);
+      if (!supplier || !confirm(`Deactivate ${supplier.name}? It will remain in the supplier history.`)) return;
+      try {
+        const res = await fetch(`/api/admin/suppliers/${id}`, {method:'DELETE'}); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to deactivate supplier.');
+        showToast(data.message, 'success'); await loadSuppliers();
+      } catch (error) { showToast(error.message, 'error'); }
+    }
+
+    let purchaseOrders = [];
+    async function loadPurchaseOrders() {
+      const body = document.getElementById('purchase-order-body');
+      try {
+        const res = await fetch('/api/admin/purchase-orders'); const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load purchase orders.');
+        purchaseOrders = data.orders || [];
+        body.innerHTML = purchaseOrders.length ? purchaseOrders.map(order => {
+          const progress = order.lines.map(line => `${supplierEscape(line.product_name)}: ${line.received_qty}/${line.ordered_qty}`).join('<br>');
+          return `<tr><td><strong>${supplierEscape(order.reference)}</strong></td><td>${supplierEscape(order.supplier_name)}</td><td>${progress}</td><td>${supplierEscape(order.created_at)}</td><td><span class="badge ${order.status === 'received' ? 'badge-success' : order.status === 'partial' ? 'badge-warning' : 'badge-neutral'}">${order.status.toUpperCase()}</span></td><td>${order.status !== 'received' && order.status !== 'cancelled' ? `<button class="select-btn" onclick="receivePurchaseOrder(${order.id})">Receive</button>` : '—'}</td></tr>`;
+        }).join('') : '<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">No purchase orders yet.</td></tr>';
+      } catch (error) { body.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`; }
+    }
+
+    function openPurchaseOrderModal() {
+      const activeSuppliers = suppliers.filter(s => s.is_active);
+      if (!activeSuppliers.length) { showToast('Add an active supplier before creating a purchase order.', 'warning'); document.getElementById('supplier-management').scrollIntoView({behavior:'smooth'}); return; }
+      const supplierSelect = document.getElementById('po-supplier'); const productSelect = document.getElementById('po-product');
+      supplierSelect.innerHTML = activeSuppliers.map(s => `<option value="${s.id}">${supplierEscape(s.name)}</option>`).join('');
+      productSelect.innerHTML = allItems.map(item => `<option value="${supplierEscape(item.name)}" data-cost="${item.purchase_cost || 0}">${supplierEscape(capitalize(item.name))}</option>`).join('');
+      document.getElementById('po-cost').value = productSelect.selectedOptions[0]?.dataset.cost || 0;
+      productSelect.onchange = () => document.getElementById('po-cost').value = productSelect.selectedOptions[0]?.dataset.cost || 0;
+      document.getElementById('po-error').classList.add('hidden'); document.getElementById('purchase-order-modal').classList.add('open');
+    }
+    function closePurchaseOrderModal() { document.getElementById('purchase-order-modal').classList.remove('open'); }
+    async function createPurchaseOrder() {
+      const payload = {supplier_id: Number(document.getElementById('po-supplier').value), notes: document.getElementById('po-notes').value.trim(), lines:[{product_name:document.getElementById('po-product').value, ordered_qty:Number(document.getElementById('po-qty').value), unit_cost:Number(document.getElementById('po-cost').value)}]};
+      const error = document.getElementById('po-error');
+      try { const res = await fetch('/api/admin/purchase-orders',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)}); const data = await res.json(); if(!res.ok || !data.success) throw new Error(data.message || 'Unable to create purchase order.'); closePurchaseOrderModal(); showToast(data.message,'success'); await loadPurchaseOrders(); }
+      catch(exception) { error.textContent = exception.message; error.classList.remove('hidden'); }
+    }
+    async function receivePurchaseOrder(id) {
+      const order = purchaseOrders.find(item => item.id === id); if (!order) return;
+      const receipts = [];
+      for (const line of order.lines) { const remaining = line.remaining_qty; if (!remaining) continue; const entered = prompt(`Receive quantity for ${capitalize(line.product_name)} (remaining ${remaining}):`, String(remaining)); if (entered === null) return; const qty = Number(entered); if (!Number.isInteger(qty) || qty < 0 || qty > remaining) { showToast('Enter a whole quantity from 0 to the outstanding amount.', 'error'); return; } if (qty) receipts.push({line_id:line.id, received_qty:qty}); }
+      if (!receipts.length) { showToast('No quantities received.', 'warning'); return; }
+      try { const res = await fetch(`/api/admin/purchase-orders/${id}/receive`,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({receipts})}); const data = await res.json(); if(!res.ok || !data.success) throw new Error(data.message || 'Unable to receive purchase order.'); showToast(data.message,'success'); await Promise.all([loadPurchaseOrders(), loadItems()]); }
+      catch(error) { showToast(error.message,'error'); }
+    }
+
+    /* ── Store Telemetry & Alerts Drawer (Low Stock + Expiry Tracking) ── */
+    let currentAlerts = [];
+    let currentExpiryAlerts = [];
+    let currentAlertTab = 'low';
+
+    async function fetchAlerts() {
+      await Promise.all([fetchLowStockAlerts(), fetchExpiryAlerts()]);
+      updateGlobalAlertBadgesAndBanner();
+      renderDrawerContent();
+    }
+
+    async function fetchLowStockAlerts() {
+      try {
+        const res = await fetch('/api/admin/low_stock_alerts');
+        if (res.ok) {
+          const data = await res.json();
+          currentAlerts = data.alerts || [];
+          const lowCountEl = document.getElementById('drawer-low-count');
+          if (lowCountEl) lowCountEl.textContent = currentAlerts.length;
+        }
+      } catch (err) {
+        console.error('Failed fetching low stock alerts:', err);
+      }
+    }
+
+    async function fetchExpiryAlerts() {
+      try {
+        const res = await fetch('/api/admin/expiry_alerts?days=7');
+        if (res.ok) {
+          const data = await res.json();
+          currentExpiryAlerts = data.alerts || [];
+          const expCountEl = document.getElementById('drawer-exp-count');
+          if (expCountEl) expCountEl.textContent = currentExpiryAlerts.length;
+        }
+      } catch (err) {
+        console.error('Failed fetching expiry alerts:', err);
+      }
+    }
+
+    function updateGlobalAlertBadgesAndBanner() {
+      const totalAlerts = currentAlerts.length + currentExpiryAlerts.length;
+      const badge = document.getElementById('notification-badge');
+      if (badge) {
+        badge.textContent = totalAlerts;
+        if (totalAlerts > 0) {
+          badge.classList.remove('hidden');
+        } else {
+          badge.classList.add('hidden');
+        }
+      }
+
+      const drawerCount = document.getElementById('drawer-alert-count');
+      if (drawerCount) drawerCount.textContent = totalAlerts;
+
+      const banner = document.getElementById('low-stock-banner');
+      if (banner) {
+        if (totalAlerts > 0) {
+          banner.classList.remove('hidden');
+          const bCount = document.getElementById('banner-count');
+          if (bCount) bCount.textContent = totalAlerts;
+          const bTitle = document.getElementById('banner-title');
+          const bSub = document.getElementById('banner-sub');
+          const expiredItems = currentExpiryAlerts.filter(i => i.is_expired);
+          const outItems = currentAlerts.filter(i => i.is_depleted);
+
+          if (expiredItems.length > 0 || outItems.length > 0) {
+            bTitle.textContent = `URGENT ACTION: ${expiredItems.length} expired product(s) and ${outItems.length} stockout(s) detected!`;
+            bSub.textContent = 'Dispose expired goods immediately and replenish depleted stock to maintain store operations.';
+          } else {
+            bTitle.textContent = `Operational Warning: ${currentAlerts.length} low stock & ${currentExpiryAlerts.length} expiring soon product(s).`;
+            bSub.textContent = 'Review safety thresholds and clearance opportunities to prevent stockouts and inventory wastage.';
+          }
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
+    }
+
+    function switchAlertTab(tab) {
+      currentAlertTab = tab;
+      const tabLow = document.getElementById('alert-tab-low');
+      const tabExp = document.getElementById('alert-tab-exp');
+      if (tab === 'low') {
+        if (tabLow) { tabLow.className = 'btn btn-sm'; tabLow.style = 'flex:1;background:white;color:var(--primary);font-weight:700;border:1px solid #cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,0.05);'; }
+        if (tabExp) { tabExp.className = 'btn btn-sm btn-ghost'; tabExp.style = 'flex:1;color:var(--outline);font-weight:600;'; }
+      } else {
+        if (tabExp) { tabExp.className = 'btn btn-sm'; tabExp.style = 'flex:1;background:white;color:#b91c1c;font-weight:700;border:1px solid #cbd5e1;box-shadow:0 1px 3px rgba(0,0,0,0.05);'; }
+        if (tabLow) { tabLow.className = 'btn btn-sm btn-ghost'; tabLow.style = 'flex:1;color:var(--outline);font-weight:600;'; }
+      }
+      renderDrawerContent();
+    }
+
+    function renderDrawerContent() {
+      const list = document.getElementById('drawer-alerts-list');
+      if (!list) return;
+
+      if (currentAlertTab === 'low') {
+        if (currentAlerts.length === 0) {
+          list.innerHTML = `
+            <div style="text-align:center;padding:36px 16px;color:var(--outline);">
+              <span class="material-icons" style="font-size:42px;color:var(--primary);opacity:0.8;display:block;margin:0 auto 8px;">verified</span>
+              <div style="font-weight:700;font-size:14px;color:var(--on-surface);">Healthy Stock Levels</div>
+              <div style="font-size:12px;margin-top:4px;">All active products are currently above their safety reorder thresholds.</div>
+            </div>`;
+          return;
+        }
+
+        list.innerHTML = currentAlerts.map(item => {
+          const isOut = item.is_depleted;
+          const emoji = EMOJI_MAP[item.name] || '🛒';
+          const badgeClass = isOut ? 'badge-error' : 'badge-warning';
+          const badgeText = item.status_label;
+          const dotClass = isOut ? 'badge-dot-error' : 'badge-dot-warning';
+
+          return `
+            <div class="alert-item-card" style="border:1px solid ${isOut ? '#fecaca' : '#fed7aa'};background:${isOut ? '#fff5f5' : '#fffaf0'};border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="display:flex;gap:10px;align-items:center;">
+                  <div style="width:36px;height:36px;border-radius:8px;background:white;display:flex;align-items:center;justify-content:center;font-size:20px;border:1px solid #e2e8f0;">
+                    ${emoji}
+                  </div>
+                  <div>
+                    <div style="font-size:13px;font-weight:800;color:var(--on-surface);">${item.display_name}</div>
+                    <div style="font-size:10px;color:var(--outline);">${item.sku} · ${item.category}</div>
+                  </div>
+                </div>
+                <span class="badge ${badgeClass}" style="font-size:10px;padding:3px 8px;">
+                  <span class="badge-dot ${dotClass}"></span>${badgeText}
+                </span>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;background:rgba(255,255,255,0.7);border-radius:8px;padding:8px 10px;font-size:11px;gap:6px;">
+                <div>Current Stock: <strong style="color:${isOut ? 'var(--error)' : '#c2410c'};font-size:12px;">${item.stock}</strong> (Min: ${item.min_stock})</div>
+                <div style="text-align:right;">Shortage: <strong style="color:#b91c1c;">-${item.shortage} units</strong></div>
+                <div style="grid-column:1/-1;color:#78350f;font-weight:600;">Recommended Reorder: <strong>+${item.suggested_reorder} units</strong></div>
+              </div>
+
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+                <button class="btn btn-secondary btn-sm" onclick="viewItemInCatalog('${item.name}')" style="font-size:11px;padding:4px 10px;">
+                  <span class="material-icons" style="font-size:14px;">visibility</span> Inspect
+                </button>
+                <button class="btn btn-primary btn-sm" onclick="quickRestockFromAlert('${item.name}', ${item.suggested_reorder})" style="font-size:11px;padding:4px 12px;background:#006d30;">
+                  <span class="material-icons" style="font-size:14px;">add_shopping_cart</span> Quick Restock (+${item.suggested_reorder})
+                </button>
+              </div>
+            </div>`;
+        }).join('');
+      } else {
+        if (currentExpiryAlerts.length === 0) {
+          list.innerHTML = `
+            <div style="text-align:center;padding:36px 16px;color:var(--outline);">
+              <span class="material-icons" style="font-size:42px;color:var(--primary);opacity:0.8;display:block;margin:0 auto 8px;">verified_user</span>
+              <div style="font-weight:700;font-size:14px;color:var(--on-surface);">No Expiry Risk Detected</div>
+              <div style="font-size:12px;margin-top:4px;">No products are expired or nearing expiration within the 7-day safety window.</div>
+            </div>`;
+          return;
+        }
+
+        list.innerHTML = currentExpiryAlerts.map(item => {
+          const isExp = item.is_expired;
+          const emoji = EMOJI_MAP[item.name] || '🛒';
+          const badgeClass = isExp ? 'badge-error' : 'badge-warning';
+          const badgeText = item.status_label;
+          const dotClass = isExp ? 'badge-dot-error' : 'badge-dot-warning';
+
+          return `
+            <div class="alert-item-card" style="border:1px solid ${isExp ? '#fca5a5' : '#fde047'};background:${isExp ? '#fef2f2' : '#fefce8'};border-radius:12px;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+              <div style="display:flex;justify-content:space-between;align-items:flex-start;">
+                <div style="display:flex;gap:10px;align-items:center;">
+                  <div style="width:36px;height:36px;border-radius:8px;background:white;display:flex;align-items:center;justify-content:center;font-size:20px;border:1px solid #e2e8f0;">
+                    ${emoji}
+                  </div>
+                  <div>
+                    <div style="font-size:13px;font-weight:800;color:var(--on-surface);">${item.display_name}</div>
+                    <div style="font-size:10px;color:var(--outline);">${item.sku} · Lot: ${item.batch_number || 'N/A'}</div>
+                  </div>
+                </div>
+                <span class="badge ${badgeClass}" style="font-size:10px;padding:3px 8px;">
+                  <span class="badge-dot ${dotClass}"></span>${badgeText}
+                </span>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;background:rgba(255,255,255,0.75);border-radius:8px;padding:8px 10px;font-size:11px;gap:6px;">
+                <div>Expiry Date: <strong style="color:${isExp ? '#b91c1c' : '#854d0e'};">${item.expiry_date}</strong></div>
+                <div style="text-align:right;">Stock in Store: <strong>${item.stock} units</strong></div>
+                <div style="grid-column:1/-1;color:#475569;">At-Risk Value: <strong>₹${item.inventory_value.toFixed(2)}</strong> (₹${item.price.toFixed(2)}/unit)</div>
+              </div>
+
+              <div style="display:flex;gap:8px;justify-content:flex-end;margin-top:2px;">
+                <button class="btn btn-secondary btn-sm" onclick="viewItemInCatalog('${item.name}')" style="font-size:11px;padding:4px 10px;">
+                  <span class="material-icons" style="font-size:14px;">visibility</span> Inspect
+                </button>
+                ${!isExp ? `
+                <button class="btn btn-secondary btn-sm" onclick="applyClearanceMarkdown('${item.name}', 20)" style="font-size:11px;padding:4px 10px;background:#fef3c7;color:#92400e;border-color:#fde68a;">
+                  <span class="material-icons" style="font-size:14px;">percent</span> Markdown -20%
+                </button>` : ''}
+                <button class="btn btn-sm" onclick="writeOffExpiredItem('${item.name}', ${item.stock})" style="font-size:11px;padding:4px 12px;background:#dc2626;color:white;border:none;border-radius:6px;font-weight:700;cursor:pointer;">
+                  <span class="material-icons" style="font-size:14px;vertical-align:middle;">delete_forever</span> Dispose Stock (${item.stock})
+                </button>
+              </div>
+            </div>`;
+        }).join('');
+      }
+    }
+
+    async function writeOffExpiredItem(itemName, stockQty) {
+      if (!confirm(`Are you sure you want to write off and dispose ${stockQty} units of expired '${capitalize(itemName)}'? This will update stock to 0 and log an audit movement.`)) {
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/product/write_off_expired', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name: itemName, reason: 'Expired stock disposal from alert drawer' })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message, 'success');
+          await loadItems();
+          await fetchAlerts();
+        } else {
+          showToast(data.message || 'Write off failed.', 'error');
+        }
+      } catch (e) {
+        showToast('Network error during stock write-off.', 'error');
+      }
+    }
+
+    async function applyClearanceMarkdown(itemName, discountPercent) {
+      if (!confirm(`Apply a ${discountPercent}% clearance markdown discount to '${capitalize(itemName)}'?`)) {
+        return;
+      }
+      try {
+        const res = await fetch('/api/admin/product/markdown', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name: itemName, discount_percent: discountPercent })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message, 'success');
+          await loadItems();
+          await fetchAlerts();
+        } else {
+          showToast(data.message || 'Markdown failed.', 'error');
+        }
+      } catch (e) {
+        showToast('Network error during markdown.', 'error');
+      }
+    }
+
+    function toggleAlertDrawer(preferredTab = null) {
+      const modal = document.getElementById('alert-drawer-modal');
+      if (!modal) return;
+      if (modal.classList.contains('open')) {
+        modal.classList.remove('open');
+      } else {
+        if (preferredTab) switchAlertTab(preferredTab);
+        modal.classList.add('open');
+        fetchAlerts();
+      }
+    }
+
+    async function quickRestockFromAlert(itemName, suggestedQty) {
+      const input = prompt(`Enter restock quantity for ${capitalize(itemName)}:`, suggestedQty);
+      if (input === null) return;
+      const qty = parseInt(input);
+      if (isNaN(qty) || qty <= 0) {
+        showToast('Please enter a valid restock quantity greater than 0.', 'error');
+        return;
+      }
+
+      try {
+        const res = await fetch('/api/admin/product/quick_restock', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ name: itemName, qty: qty, reference: 'Low Stock Notification Drawer' })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message, 'success');
+          await loadItems();
+          await fetchAlerts();
+        } else {
+          showToast(data.message || 'Restock failed.', 'error');
+        }
+      } catch (e) {
+        showToast('Network error during quick restock.', 'error');
+      }
+    }
+
+    function filterTableQuick(status) {
+      if (status === 'expiring' || status === 'expired') {
+        if (document.getElementById('expiry-filter')) {
+          document.getElementById('expiry-filter').value = status;
+        }
+        document.getElementById('status-filter').value = '';
+      } else {
+        if (document.getElementById('expiry-filter')) {
+          document.getElementById('expiry-filter').value = '';
+        }
+        document.getElementById('status-filter').value = status;
+      }
+      document.getElementById('admin-search').value = '';
+      filterTable();
+      document.getElementById('inventory-table').scrollIntoView({ behavior: 'smooth' });
+    }
+
+    function viewItemInCatalog(name) {
+      toggleAlertDrawer();
+      document.getElementById('status-filter').value = '';
+      if (document.getElementById('expiry-filter')) document.getElementById('expiry-filter').value = '';
+      document.getElementById('admin-search').value = name;
+      filterTable();
+      selectItem(name);
+      document.getElementById('inventory-table').scrollIntoView({ behavior: 'smooth' });
+    }
+
     /* ── Toast ── */
     function showToast(msg, type='success') {
       const icons = { success:'check_circle', error:'error_outline', warning:'warning_amber' };
@@ -928,8 +2053,605 @@
 
     function capitalize(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
 
+    /* ── Batch & Lot Management (FEFO) ── */
+    let currentBatches = [];
+
+    async function loadBatches() {
+      const productFilter = document.getElementById('batch-filter-product')?.value || '';
+      const statusFilter = document.getElementById('batch-filter-status')?.value || '';
+      const params = new URLSearchParams();
+      if (productFilter) params.append('product', productFilter);
+      if (statusFilter) params.append('status', statusFilter);
+
+      const tbody = document.getElementById('batch-body');
+      try {
+        const res = await fetch(`/api/admin/batches?${params.toString()}`);
+        if (!res.ok) throw new Error('Failed loading batches');
+        const data = await res.json();
+        currentBatches = data.batches || [];
+
+        if (data.telemetry) {
+          const actEl = document.getElementById('kpi-batch-active');
+          const unitsEl = document.getElementById('kpi-batch-units');
+          const recEl = document.getElementById('kpi-batch-recalled');
+          if (actEl) actEl.textContent = data.telemetry.active_batches;
+          if (unitsEl) unitsEl.textContent = data.telemetry.total_active_stock;
+          if (recEl) recEl.textContent = data.telemetry.recalled_batches;
+        }
+
+        if (!currentBatches.length) {
+          tbody.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--outline);">No product batches match the selected criteria.</td></tr>';
+          return;
+        }
+
+        tbody.innerHTML = currentBatches.map(b => {
+          let statusBadge = '<span class="badge" style="background:#e2e8f0;color:#475569;">Depleted</span>';
+          if (b.status === 'active') {
+            statusBadge = '<span class="badge" style="background:#dcfce7;color:#166534;"><span class="badge-dot badge-dot-good" style="margin-right:4px;"></span>Active</span>';
+          } else if (b.status === 'recalled') {
+            statusBadge = '<span class="badge" style="background:#fee2e2;color:#991b1b;"><span class="badge-dot badge-dot-error" style="margin-right:4px;"></span>Recalled</span>';
+          } else if (b.status === 'quarantined') {
+            statusBadge = '<span class="badge" style="background:#fef3c7;color:#92400e;">Quarantined</span>';
+          }
+
+          let expHtml = '—';
+          if (b.expiry_date) {
+            let expColor = '#166534';
+            let expBg = '#dcfce7';
+            if (b.expiry_status === 'EXPIRED') {
+              expColor = '#991b1b';
+              expBg = '#fee2e2';
+            } else if (b.expiry_status === 'EXPIRING_SOON') {
+              expColor = '#92400e';
+              expBg = '#fef3c7';
+            }
+            expHtml = `<div style="font-size:12px;font-weight:600;">${b.expiry_date}</div><div style="font-size:10px;padding:1px 6px;border-radius:4px;display:inline-block;background:${expBg};color:${expColor};font-weight:700;">${b.expiry_status === 'EXPIRED' ? 'EXPIRED' : (b.days_to_expiry !== null ? b.days_to_expiry + 'd left' : 'VALID')}</div>`;
+          }
+
+          let actions = '<span style="color:var(--outline);font-size:11px;">Closed</span>';
+          if (b.status === 'active') {
+            const safeBatch = (b.batch_number || '').replace(/'/g, "\\'");
+            const safeProd = (b.product_name || '').replace(/'/g, "\\'");
+            actions = `
+              <div style="display:flex;gap:4px;">
+                <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px;" title="Adjust batch quantity" onclick="openAdjustBatchModal(${b.id}, '${safeBatch}', '${safeProd}', ${b.quantity})">
+                  <span class="material-icons" style="font-size:13px;">tune</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px;color:#dc2626;" title="Recall / Quarantine batch" onclick="recallBatchAction(${b.id}, '${safeBatch}')">
+                  <span class="material-icons" style="font-size:13px;">shield</span>
+                </button>
+                <button class="btn btn-secondary btn-sm" style="padding:4px 8px;font-size:11px;color:#b45309;" title="Write off batch stock" onclick="writeOffBatchAction(${b.id}, '${safeBatch}')">
+                  <span class="material-icons" style="font-size:13px;">delete_sweep</span>
+                </button>
+              </div>
+            `;
+          }
+
+          return `
+            <tr>
+              <td>
+                <div style="font-family:monospace;font-weight:700;color:var(--on-surface);">${b.batch_number}</div>
+                ${b.notes ? `<div style="font-size:11px;color:var(--outline);">${b.notes}</div>` : ''}
+              </td>
+              <td><strong>${capitalize(b.product_name)}</strong></td>
+              <td>
+                <div style="font-weight:700;font-size:13px;">${b.quantity} <span style="font-size:11px;color:var(--outline);font-weight:400;">/ ${b.initial_quantity}</span></div>
+              </td>
+              <td>${b.unit_cost !== null && b.unit_cost !== undefined ? '₹' + Number(b.unit_cost).toFixed(2) : '—'}</td>
+              <td style="font-size:12px;color:var(--outline);">${b.manufacturing_date || '—'}</td>
+              <td>${expHtml}</td>
+              <td style="font-size:12px;">${b.supplier_name || '—'}</td>
+              <td>${statusBadge}</td>
+              <td>${actions}</td>
+            </tr>
+          `;
+        }).join('');
+      } catch (err) {
+        tbody.innerHTML = `<tr><td colspan="9" style="text-align:center;padding:32px;color:var(--error);">${err.message || 'Error loading batch matrix'}</td></tr>`;
+      }
+    }
+
+    function openAddBatchModal() {
+      const prodSelect = document.getElementById('new-batch-product');
+      if (prodSelect && prodSelect.options.length === 0 && allItems.length) {
+        prodSelect.innerHTML = allItems.map(item => `<option value="${item.name}">${capitalize(item.name)}</option>`).join('');
+      }
+      document.getElementById('new-batch-number').value = `LOT-${new Date().getFullYear()}-${Math.floor(1000 + Math.random()*9000)}`;
+      document.getElementById('new-batch-qty').value = '10';
+      document.getElementById('new-batch-cost').value = '0.00';
+      document.getElementById('new-batch-supplier').value = '';
+      document.getElementById('new-batch-mfg').value = '';
+      document.getElementById('new-batch-expiry').value = '';
+      document.getElementById('new-batch-notes').value = '';
+      document.getElementById('new-batch-error').classList.add('hidden');
+      document.getElementById('add-batch-modal').classList.add('active');
+    }
+
+    function closeAddBatchModal() {
+      document.getElementById('add-batch-modal').classList.remove('active');
+    }
+
+    async function saveNewBatch() {
+      const errEl = document.getElementById('new-batch-error');
+      errEl.classList.add('hidden');
+
+      const product_name = document.getElementById('new-batch-product').value;
+      const batch_number = document.getElementById('new-batch-number').value.trim();
+      const quantity = parseInt(document.getElementById('new-batch-qty').value, 10);
+      const unit_cost = parseFloat(document.getElementById('new-batch-cost').value) || 0.0;
+      const supplier_name = document.getElementById('new-batch-supplier').value.trim();
+      const manufacturing_date = document.getElementById('new-batch-mfg').value || null;
+      const expiry_date = document.getElementById('new-batch-expiry').value || null;
+      const notes = document.getElementById('new-batch-notes').value.trim();
+
+      if (!product_name) {
+        errEl.textContent = 'Please select a product.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!batch_number) {
+        errEl.textContent = 'Please enter a valid batch/lot number.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (isNaN(quantity) || quantity <= 0) {
+        errEl.textContent = 'Quantity must be a positive integer.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('new-batch-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/batches', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            product_name,
+            batch_number,
+            quantity,
+            unit_cost,
+            supplier_name,
+            manufacturing_date,
+            expiry_date,
+            notes
+          })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || 'Failed to create batch');
+        }
+        showToast(data.message || 'Batch created successfully', 'success');
+        closeAddBatchModal();
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function openAdjustBatchModal(id, batchNo, prodName, qty) {
+      document.getElementById('adjust-batch-id').value = id;
+      document.getElementById('adjust-batch-subtitle').textContent = `Editing ${batchNo} (${capitalize(prodName)})`;
+      document.getElementById('adjust-batch-info').innerHTML = `Product: <strong>${capitalize(prodName)}</strong> · Batch: <code>${batchNo}</code> · Current Quantity: <strong>${qty}</strong> units`;
+      document.getElementById('adjust-batch-qty').value = qty;
+      document.getElementById('adjust-batch-reason').value = '';
+      document.getElementById('adjust-batch-error').classList.add('hidden');
+      document.getElementById('adjust-batch-modal').classList.add('active');
+    }
+
+    function closeAdjustBatchModal() {
+      document.getElementById('adjust-batch-modal').classList.remove('active');
+    }
+
+    async function saveAdjustBatch() {
+      const errEl = document.getElementById('adjust-batch-error');
+      errEl.classList.add('hidden');
+
+      const batchId = document.getElementById('adjust-batch-id').value;
+      const new_quantity = parseInt(document.getElementById('adjust-batch-qty').value, 10);
+      const reason = document.getElementById('adjust-batch-reason').value.trim();
+
+      if (isNaN(new_quantity) || new_quantity < 0) {
+        errEl.textContent = 'New quantity must be 0 or greater.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+      if (!reason) {
+        errEl.textContent = 'Please provide an adjustment reason for the audit trail.';
+        errEl.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('adjust-batch-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch(`/api/admin/batches/${batchId}/adjust`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ new_quantity, reason })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) {
+          throw new Error(data.message || 'Adjustment failed');
+        }
+        showToast(data.message || 'Batch adjusted successfully', 'success');
+        closeAdjustBatchModal();
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (e) {
+        errEl.textContent = e.message;
+        errEl.classList.remove('hidden');
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function recallBatchAction(batchId, batchNo) {
+      const reason = prompt(`Enter recall / quarantine reason for batch ${batchNo} (all remaining units will be quarantined from sales):`, 'Quality recall notice');
+      if (reason === null) return;
+      try {
+        const res = await fetch(`/api/admin/batches/${batchId}/recall`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: reason.trim() || 'Safety recall' })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Recall failed');
+        showToast(data.message || 'Batch recalled and quarantined.', 'warning');
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    async function writeOffBatchAction(batchId, batchNo) {
+      const reason = prompt(`Confirm write-off disposal reason for batch ${batchNo}:`, 'Expired / damaged disposal');
+      if (reason === null) return;
+      try {
+        const res = await fetch(`/api/admin/batches/${batchId}/write_off`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ reason: reason.trim() || 'Disposal write-off' })
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Write-off failed');
+        showToast(data.message || 'Batch stock written off.', 'success');
+        await Promise.all([loadBatches(), loadItems(), loadStockHistory()]);
+      } catch (err) {
+        showToast(err.message, 'error');
+      }
+    }
+
+    /* ── GST Configuration & Invoice Management ── */
+    let allInvoices = [];
+    let currentViewingInvoice = null;
+
+    async function loadGstConfig() {
+      try {
+        const res = await fetch('/api/admin/gst/config');
+        const data = await res.json();
+        if (data.success && data.config) {
+          const cfg = data.config;
+          const gstinEl = document.getElementById('gst-disp-gstin');
+          if (gstinEl) gstinEl.textContent = cfg.store_gstin || '—';
+          const nameEl = document.getElementById('gst-disp-name');
+          if (nameEl) nameEl.textContent = cfg.store_name || '—';
+          const jurisEl = document.getElementById('gst-disp-jurisdiction');
+          if (jurisEl) jurisEl.textContent = `${cfg.store_state || '—'} [${cfg.store_state_code || '—'}]`;
+          const modeEl = document.getElementById('gst-disp-mode');
+          if (modeEl) {
+            modeEl.textContent = cfg.tax_mode === 'inclusive' ? 'Inclusive (MRP)' : 'Exclusive (+Tax)';
+            modeEl.className = cfg.tax_mode === 'inclusive' ? 'badge badge-success' : 'badge badge-warning';
+          }
+
+          if (document.getElementById('gst-cfg-store-name')) document.getElementById('gst-cfg-store-name').value = cfg.store_name || '';
+          if (document.getElementById('gst-cfg-store-gstin')) document.getElementById('gst-cfg-store-gstin').value = cfg.store_gstin || '';
+          if (document.getElementById('gst-cfg-store-address')) document.getElementById('gst-cfg-store-address').value = cfg.store_address || '';
+          if (document.getElementById('gst-cfg-store-state')) document.getElementById('gst-cfg-store-state').value = cfg.store_state || '';
+          if (document.getElementById('gst-cfg-store-state-code')) document.getElementById('gst-cfg-store-state-code').value = cfg.store_state_code || '';
+          if (document.getElementById('gst-cfg-tax-mode')) document.getElementById('gst-cfg-tax-mode').value = cfg.tax_mode || 'inclusive';
+          if (document.getElementById('gst-cfg-default-rate')) document.getElementById('gst-cfg-default-rate').value = cfg.default_gst_rate !== undefined ? cfg.default_gst_rate : '5';
+          if (document.getElementById('gst-cfg-invoice-prefix')) document.getElementById('gst-cfg-invoice-prefix').value = cfg.invoice_prefix || 'INV';
+          if (document.getElementById('gst-cfg-next-number')) document.getElementById('gst-cfg-next-number').value = cfg.next_invoice_number || 1;
+        }
+      } catch (err) {
+        console.error('Failed to load GST config', err);
+      }
+    }
+
+    function openGstConfigModal() {
+      const errBox = document.getElementById('gst-cfg-error');
+      if (errBox) errBox.classList.add('hidden');
+      document.getElementById('gst-config-modal').classList.add('open');
+    }
+
+    function closeGstConfigModal() {
+      document.getElementById('gst-config-modal').classList.remove('open');
+    }
+
+    async function saveGstConfig() {
+      const storeName = document.getElementById('gst-cfg-store-name').value.trim();
+      const storeGstin = document.getElementById('gst-cfg-store-gstin').value.trim().toUpperCase();
+      const storeAddress = document.getElementById('gst-cfg-store-address').value.trim();
+      const storeState = document.getElementById('gst-cfg-store-state').value.trim();
+      const storeStateCode = document.getElementById('gst-cfg-store-state-code').value.trim();
+      const taxMode = document.getElementById('gst-cfg-tax-mode').value;
+      const defaultRate = parseFloat(document.getElementById('gst-cfg-default-rate').value) || 5.0;
+      const prefix = document.getElementById('gst-cfg-invoice-prefix').value.trim() || 'INV';
+      const nextNum = parseInt(document.getElementById('gst-cfg-next-number').value) || 1;
+
+      const errBox = document.getElementById('gst-cfg-error');
+      const errText = document.getElementById('gst-cfg-error-text');
+      errBox.classList.add('hidden');
+
+      if (!storeName) {
+        errText.textContent = 'Store legal name is required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!storeGstin) {
+        errText.textContent = 'Store GSTIN is required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (storeGstin.length !== 15) {
+        errText.textContent = 'GSTIN must be exactly 15 characters long.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+      if (!storeState || !storeStateCode) {
+        errText.textContent = 'Jurisdiction state and 2-digit code are required.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      const btn = document.getElementById('gst-cfg-save-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-icons" style="animation:spin 1s linear infinite">sync</span> Updating…';
+
+      try {
+        const res = await fetch('/api/admin/gst/config', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            store_name: storeName,
+            store_gstin: storeGstin,
+            store_address: storeAddress,
+            store_state: storeState,
+            store_state_code: storeStateCode,
+            tax_mode: taxMode,
+            default_gst_rate: defaultRate,
+            invoice_prefix: prefix,
+            next_invoice_number: nextNum
+          })
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">save</span> Update GST Configuration';
+
+        if (data.success) {
+          showToast(data.message || 'GST configuration saved successfully.', 'success');
+          closeGstConfigModal();
+          await Promise.all([loadGstConfig(), loadGstTaxReport(), loadInvoices()]);
+        } else {
+          errText.textContent = data.message || 'Failed to update GST config.';
+          errBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">save</span> Update GST Configuration';
+        errText.textContent = err.message || 'Network error updating GST config.';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    async function loadGstTaxReport() {
+      try {
+        const res = await fetch('/api/admin/gst/tax_report');
+        const data = await res.json();
+        if (data.success && data.summary) {
+          const s = data.summary;
+          const taxEl = document.getElementById('kpi-gst-taxable');
+          if (taxEl) taxEl.textContent = `₹${(s.total_taxable_value || 0).toFixed(2)}`;
+          const cgstEl = document.getElementById('kpi-gst-cgst');
+          if (cgstEl) cgstEl.textContent = `₹${(s.total_cgst || 0).toFixed(2)}`;
+          const sgstEl = document.getElementById('kpi-gst-sgst');
+          if (sgstEl) sgstEl.textContent = `₹${(s.total_sgst || 0).toFixed(2)}`;
+          const igstEl = document.getElementById('kpi-gst-igst');
+          if (igstEl) igstEl.textContent = `₹${(s.total_igst || 0).toFixed(2)}`;
+          const totalEl = document.getElementById('kpi-gst-total');
+          if (totalEl) totalEl.textContent = `₹${(s.total_tax_collected || 0).toFixed(2)}`;
+        }
+      } catch (err) {
+        console.error('Failed to load GST tax report', err);
+      }
+    }
+
+    async function loadInvoices() {
+      try {
+        const res = await fetch('/api/invoices');
+        const data = await res.json();
+        if (data.success && data.invoices) {
+          allInvoices = data.invoices;
+          filterInvoices();
+        }
+      } catch (err) {
+        console.error('Failed to load invoices', err);
+      }
+    }
+
+    function filterInvoices() {
+      const q = (document.getElementById('invoice-search') ? document.getElementById('invoice-search').value : '').trim().toLowerCase();
+      const typeFilter = document.getElementById('invoice-filter-type') ? document.getElementById('invoice-filter-type').value : '';
+
+      let list = allInvoices.slice();
+      if (typeFilter) {
+        list = list.filter(inv => inv.invoice_type === typeFilter);
+      }
+      if (q) {
+        list = list.filter(inv => 
+          (inv.invoice_number && inv.invoice_number.toLowerCase().includes(q)) ||
+          (inv.customer_gstin && inv.customer_gstin.toLowerCase().includes(q)) ||
+          (inv.customer_name && inv.customer_name.toLowerCase().includes(q))
+        );
+      }
+
+      const countEl = document.getElementById('kpi-invoice-count');
+      if (countEl) countEl.textContent = list.length;
+
+      const body = document.getElementById('invoices-body');
+      if (!body) return;
+
+      if (list.length === 0) {
+        body.innerHTML = `<tr><td colspan="10" style="text-align:center;padding:32px;color:var(--outline);">No tax invoices match your criteria.</td></tr>`;
+        return;
+      }
+
+      body.innerHTML = list.map(inv => {
+        const isB2B = inv.invoice_type === 'B2B_TAX_INVOICE';
+        const typeBadge = isB2B
+          ? '<span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">B2B Tax Invoice</span>'
+          : '<span class="badge" style="background:#f1f5f9;color:#475569;">B2C Retail</span>';
+        const dateStr = inv.created_at ? new Date(inv.created_at).toLocaleString('en-IN', { dateStyle:'short', timeStyle:'short' }) : '—';
+        const recipient = isB2B
+          ? `<div><strong>${inv.customer_name || 'Business Client'}</strong><div style="font-family:monospace;font-size:10.5px;color:var(--outline);">${inv.customer_gstin || ''}</div></div>`
+          : `<div>${inv.customer_name || 'Consumer (B2C)'}</div>`;
+
+        return `<tr>
+          <td><strong style="font-family:monospace;color:var(--primary);">${inv.invoice_number}</strong></td>
+          <td style="font-size:11.5px;color:var(--outline);">${dateStr}</td>
+          <td>${recipient}</td>
+          <td>${typeBadge}</td>
+          <td style="font-weight:600;">₹${(inv.taxable_value || 0).toFixed(2)}</td>
+          <td style="color:#0284c7;">₹${(inv.cgst_amount || 0).toFixed(2)}</td>
+          <td style="color:#0284c7;">₹${(inv.sgst_amount || 0).toFixed(2)}</td>
+          <td style="color:#7c3aed;">₹${(inv.igst_amount || 0).toFixed(2)}</td>
+          <td style="font-weight:700;color:var(--on-surface);">₹${(inv.grand_total || 0).toFixed(2)}</td>
+          <td>
+            <div style="display:flex;gap:6px;">
+              <button class="btn btn-secondary btn-sm" onclick="viewInvoiceModal('${inv.invoice_number}')" style="padding:4px 8px;font-size:11px;" title="View Invoice details & HSN table">
+                <span class="material-icons" style="font-size:14px;">visibility</span> View
+              </button>
+              <a href="/api/invoices/${encodeURIComponent(inv.invoice_number)}/html" target="_blank" class="btn btn-ghost btn-sm" style="padding:4px 8px;font-size:11px;color:var(--primary);" title="Open printable GST tax invoice">
+                <span class="material-icons" style="font-size:14px;">open_in_new</span> Print
+              </a>
+            </div>
+          </td>
+        </tr>`;
+      }).join('');
+    }
+
+    async function viewInvoiceModal(identifier) {
+      try {
+        const res = await fetch(`/api/invoices/${encodeURIComponent(identifier)}`);
+        const data = await res.json();
+        if (!data.success || !data.invoice) {
+          showToast(data.message || 'Invoice not found', 'error');
+          return;
+        }
+        currentViewingInvoice = data.invoice;
+        const inv = data.invoice;
+        document.getElementById('inv-modal-title').textContent = `${inv.invoice_type === 'B2B_TAX_INVOICE' ? 'B2B Tax Invoice' : 'B2C Retail Invoice'} · ${inv.invoice_number}`;
+        document.getElementById('inv-modal-subtitle').textContent = `Created: ${new Date(inv.created_at).toLocaleString('en-IN')}`;
+
+        const hsnRows = (inv.hsn_summary || []).map(h => `
+          <tr>
+            <td style="font-family:monospace;font-weight:600;">${h.hsn_code}</td>
+            <td style="text-align:right;">₹${(h.taxable_value || 0).toFixed(2)}</td>
+            <td style="text-align:center;">${h.gst_rate}%</td>
+            <td style="text-align:right;">₹${(h.cgst_amount || 0).toFixed(2)}</td>
+            <td style="text-align:right;">₹${(h.sgst_amount || 0).toFixed(2)}</td>
+            <td style="text-align:right;">₹${(h.igst_amount || 0).toFixed(2)}</td>
+            <td style="text-align:right;font-weight:700;">₹${(h.total_tax || 0).toFixed(2)}</td>
+          </tr>
+        `).join('');
+
+        const itemRows = (inv.line_items || []).map(li => `
+          <tr>
+            <td><strong>${li.name}</strong></td>
+            <td style="font-family:monospace;">${li.hsn_code || '—'}</td>
+            <td style="text-align:right;">${li.qty}</td>
+            <td style="text-align:right;">₹${(li.price || 0).toFixed(2)}</td>
+            <td style="text-align:right;">₹${(li.taxable_value || 0).toFixed(2)}</td>
+            <td style="text-align:center;">${li.gst_rate || 0}%</td>
+            <td style="text-align:right;font-weight:700;">₹${(li.total || 0).toFixed(2)}</td>
+          </tr>
+        `).join('');
+
+        document.getElementById('inv-modal-content').innerHTML = `
+          <div style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:14px;margin-bottom:14px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;font-size:12px;">
+              <div>
+                <div style="color:var(--outline);font-size:11px;text-transform:uppercase;font-weight:700;">Supplier Details</div>
+                <div style="font-weight:700;font-size:13px;margin-top:2px;">GroceryPro Retail</div>
+                <div style="color:var(--outline);">GSTIN: <span style="font-family:monospace;font-weight:700;color:var(--primary);">${inv.store_gstin || '—'}</span></div>
+                <div style="color:var(--outline);">State: Karnataka (Code: 29)</div>
+              </div>
+              <div>
+                <div style="color:var(--outline);font-size:11px;text-transform:uppercase;font-weight:700;">Recipient / Buyer Details</div>
+                <div style="font-weight:700;font-size:13px;margin-top:2px;">${inv.customer_name || 'Walk-in Retail Customer'}</div>
+                <div style="color:var(--outline);">GSTIN: <span style="font-family:monospace;font-weight:700;color:#0284c7;">${inv.customer_gstin || 'Unregistered / B2C'}</span></div>
+                <div style="color:var(--outline);">Place of Supply: <strong>${inv.place_of_supply || 'Karnataka (29)'}</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">Line Items &amp; Taxable Values</div>
+          <table class="data-table" style="font-size:11.5px;margin-bottom:14px;">
+            <thead>
+              <tr><th>Item</th><th>HSN</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Price</th><th style="text-align:right;">Taxable</th><th style="text-align:center;">GST Rate</th><th style="text-align:right;">Total</th></tr>
+            </thead>
+            <tbody>${itemRows}</tbody>
+          </table>
+
+          <div style="font-size:12px;font-weight:700;margin-bottom:6px;">HSN Tax Breakdown Summary</div>
+          <table class="data-table" style="font-size:11px;margin-bottom:14px;">
+            <thead>
+              <tr><th>HSN Code</th><th style="text-align:right;">Taxable Value</th><th style="text-align:center;">Rate</th><th style="text-align:right;">CGST</th><th style="text-align:right;">SGST</th><th style="text-align:right;">IGST</th><th style="text-align:right;">Total Tax</th></tr>
+            </thead>
+            <tbody>${hsnRows}</tbody>
+          </table>
+
+          <div style="background:#f1f5f9;border-radius:10px;padding:12px;display:flex;justify-content:space-between;align-items:center;font-size:13px;">
+            <div>
+              <span>Taxable Value: <strong>₹${(inv.taxable_value || 0).toFixed(2)}</strong></span>
+              <span style="margin-left:14px;">Total Tax: <strong>₹${(inv.total_tax || 0).toFixed(2)}</strong></span>
+            </div>
+            <div>
+              <span style="font-size:15px;font-weight:800;color:var(--primary);">Invoice Grand Total: ₹${(inv.grand_total || 0).toFixed(2)}</span>
+            </div>
+          </div>
+        `;
+
+        document.getElementById('view-invoice-modal').classList.add('open');
+      } catch (err) {
+        showToast(err.message || 'Error opening invoice', 'error');
+      }
+    }
+
+    function closeViewInvoiceModal() {
+      document.getElementById('view-invoice-modal').classList.remove('open');
+      currentViewingInvoice = null;
+    }
+
+    function openPrintableInvoice() {
+      if (currentViewingInvoice && currentViewingInvoice.invoice_number) {
+        window.open(`/api/invoices/${encodeURIComponent(currentViewingInvoice.invoice_number)}/html`, '_blank');
+      }
+    }
+
     /* ── Init ── */
     loadItems();
+    loadDashboard();
+    loadSuppliers();
+    loadPurchaseOrders();
+    loadStockHistory();
+    loadBatches();
+    loadGstConfig();
+    loadGstTaxReport();
+    loadInvoices();
   </script>
 
   <style>

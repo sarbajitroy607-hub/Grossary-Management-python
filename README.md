@@ -45,6 +45,65 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **Staff Administration**: Create new cashier or admin accounts and update passwords.
 - **Sales Analytics**: Full transaction log showing date, session, payment method, customer details, and line totals.
 
+### 6. 🔔 Advanced Low Stock Notification System
+- **Live Inventory Telemetry**: Automatic detection of products below safety thresholds (`stock <= min_stock`), categorizing into **CRITICAL** (depleted, stock = 0) and **WARNING** (low stock).
+- **Interactive Notification Bell & Badge**: Real-time counter badge in the admin navigation header displaying active alerts.
+- **Actionable Low-Stock Drawer**: Complete breakdown of item shortages, safety thresholds, and recommended replenishment quantities (`suggested_reorder`).
+- **1-Click Quick Restock**: Instant restocking directly from notification alerts (`POST /api/admin/product/quick_restock`) with automated inventory movement audit logging.
+- **POS Terminal Checkout Warnings**: Real-time warning toasts dispatched to cashier terminals whenever a sale causes a product to breach its safety threshold.
+- **Clickable Dashboard KPI Filtering**: 1-click filtering by clicking "Low Stock Warning" or "Depleted" KPI cards to isolate impacted catalog items.
+
+### 7. ⏳ Product Expiry & Lot/Batch Tracking
+- **Batch & Expiry Date Management**: Products track manufacturing/lot numbers (`batch_number`) and expiration dates (`expiry_date`, YYYY-MM-DD) with ISO validation.
+- **Automated Urgency Classification**:
+  - **`EXPIRED`** (Past expiry date): Red critical alerts, immediate disposal required.
+  - **`EXPIRING_SOON`** (≤ 7 days remaining): Amber warning, clearance markdown recommended.
+  - **`GOOD` / `FRESH`** (> 7 days remaining): Healthy shelf inventory.
+- **Telemetry & Expiry Alerts API (`GET /api/admin/expiry_alerts`)**: Computes days remaining, at-risk inventory value (`stock * price`), and urgency breakdown.
+- **POS Sale Guard**: Prevents selling expired products at checkout with automated cashier terminal blocks (`BLOCKED: Cannot sell expired product`). Expiring-soon items trigger informational POS toasts.
+- **1-Click Expired Stock Disposal (`POST /api/admin/product/write_off_expired`)**: Safely removes expired inventory with automated `InventoryMovement` audit logging (`movement_type: "write_off"`).
+- **Clearance Markdown Promotion (`POST /api/admin/product/markdown`)**: 1-click markdown discount (e.g., -20%) on near-expiry stock to promote fast sell-through.
+- **Admin UI Integration**:
+  - Expiry Risk KPI card with 1-click catalog filter.
+  - Expiry filter dropdown (`All`, `Expired Only`, `Expiring Soon ≤7d`, `Fresh >7d`).
+  - Catalog table `Expiry / Batch` column with visual status badges and lot tags.
+  - Dual-tab Alert Drawer with dedicated **Expiry Risk** monitoring and disposal controls.
+
+### 8. 📦 Product Batch & Lot Management (FEFO Allocation)
+- **Multi-Batch / Lot Architecture**: Real-world grocery inventory tracks multiple independent incoming shipments/batches (`ProductBatch` model) for each SKU with lot numbers, unit purchase costs, manufacturing dates, expiry dates, supplier linkages, and states (`active`, `depleted`, `recalled`, `quarantined`).
+- **Automated FEFO (First-Expired, First-Out) Depletion**: Atomic checkout consumes units in strict earliest-expiry order first, falling back to FIFO by batch ID for non-perishable lots. As batches deplete (`quantity = 0`), they automatically transition to `depleted`, advancing product shelf pointers to the next active batch.
+- **Batch Lifecycle Operations**:
+  - **Receive / Add Batch (`POST /api/admin/batches`)**: Add fresh lots with automatic product stock increment and audit movement trail.
+  - **Batch Quantity Adjustment (`POST /api/admin/batches/<id>/adjust`)**: Modify lot counts with required reason and inventory delta tracking.
+  - **Safety Recall / Quarantine (`POST /api/admin/batches/<id>/recall`)**: Immediately isolates contaminated or defective lots, deducting remaining units from active salable stock to prevent checkout while maintaining full traceability.
+  - **Disposal Write-Off (`POST /api/admin/batches/<id>/write_off`)**: Disposes spoiled or damaged lot units with immutable `write_off` audit logging.
+- **Admin Batch & Lot Matrix UI**: Dedicated management section with product and status filters, live batch telemetry chips (Active Batches, Total Units, Recalled Lots), and interactive Receive/Adjust/Recall modals.
+
+### 9. 🧾 Enterprise GST Configuration & Invoicing (HSN & B2B/B2C)
+- **Store GST Configuration (`gst_settings` table)**:
+  - Stores store legal name, trading address, GSTIN (15-character statutory format with checksum), state name, 2-digit state code, contact details, default tax rate, and configurable invoice prefixes.
+  - Tax Calculation Modes:
+    - **`inclusive`** (MRP retail pricing): Taxable turnover is back-calculated from shelf price (`taxable = line_total / (1 + rate/100)`).
+    - **`exclusive`** (+Tax wholesale pricing): GST is added on top of the shelf price.
+- **Product-Level HSN & GST Mapping**:
+  - Products track statutory HSN / SAC codes (e.g. 1006 for grains/staples, 3401 for soaps, 2202 for beverages, 1509 for oils, 0401 for dairy) and GST rates (0%, 5%, 12%, 18%, 28%).
+  - Category-based smart defaults auto-populate HSN and GST rates during product creation.
+- **B2B Tax Invoicing vs B2C Retail Invoicing**:
+  - Supports customer GSTIN, trade name, billing address, and recipient state code.
+  - Automatic classification: `B2B_TAX_INVOICE` when recipient GSTIN is provided; `B2C_RETAIL_INVOICE` for general consumer sales.
+- **Intra-State vs Inter-State Tax Engine**:
+  - **Intra-State Supply**: When customer state code matches store state code (e.g. Karnataka 29 -> 29), tax is split exactly 50/50 into **CGST** and **SGST** (0% IGST).
+  - **Inter-State Supply**: When customer state code differs (e.g. Karnataka 29 -> Maharashtra 27), tax is charged as 100% **IGST** (0% CGST, 0% SGST).
+- **Sequential Consecutive Invoicing (`INV-YYYYMM-XXXX`)**:
+  - Automatically generates strictly sequential, collision-free tax invoice numbers with monthly formatting and transaction-safe sequence increments.
+- **Official Print-Ready Tax Invoices**:
+  - Dedicated endpoint (`GET /api/invoices/<identifier>/html`) rendering standard A4 print-ready tax invoices complete with store and buyer GSTINs, HSN tax summary table, place of supply, and authorized signatory blocks.
+- **GSTR-1 Tax Reporting (`GET /api/admin/gst/tax_report`)**:
+  - Aggregates taxable turnover, CGST, SGST, IGST pools, total tax liability, and line-item HSN summaries for statutory filing.
+- **POS & Admin UI Integration**:
+  - Admin GST Management dashboard with telemetry KPI cards, interactive GST configuration modal, invoice search & filter ledger, and full invoice detail inspection modal.
+  - Cashier POS terminal with optional collapsible B2B recipient drawer, enhanced receipts showing HSN breakdown, and 1-click access to open official tax invoices.
+
 ---
 
 ## 📁 Project Structure
@@ -54,7 +113,7 @@ Grossary-Management-python-main/
 ├── app.py                  # Core Flask web application & API routing
 ├── database.py             # SQLAlchemy models, SQLite configuration & CRUD functions
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 14-test automated suite
+├── test_system.py          # Comprehensive 22-test automated suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── products.csv        # Legacy/migration product catalog
@@ -117,7 +176,7 @@ A full automated test suite is provided to verify all core features:
 python test_system.py
 ```
 
-### Test Coverage (14 Comprehensive Tests)
+### Test Coverage (22 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -132,6 +191,14 @@ python test_system.py
 12. `test_12_persistent_shopping_cart`: Verifies SQLite persistent cart storage, guest-to-customer login merge, and cross-session restoration.
 13. `test_13_complete_product_crud`: Full CRUD lifecycle testing (Create with validation, Read single/all, Update price/stock/rename, Delete with cart cleanup, RBAC enforcement).
 14. `test_14_transaction_safe_inventory_and_atomic_checkout`: Verifies ACID atomic stock reservations, overselling prevention, rollback safety, and atomic checkout.
+15. `test_15_generated_ean13_and_scanner_lookup`: Verifies EAN-13 barcode generation, checksum validation, and scanner API lookup.
+16. `test_16_supplier_management`: Tests supplier creation, contact details, product linkage, and catalog queries.
+17. `test_17_purchase_order_partial_receipt`: Validates purchase order workflows, item receipt reconciliation, and automatic inventory adjustment.
+18. `test_18_stock_movement_history_filters`: Verifies immutable inventory audit movement logging, filter queries, and historical transaction tracing.
+19. `test_19_low_stock_notification_and_quick_restock`: Verifies real-time low-stock and depletion alert detection, telemetry calculation, 1-click quick restock with audit logging, and checkout warning alerts.
+20. `test_20_product_expiry_tracking`: Tests batch/lot number and expiry tracking, date format validation, EXPIRED / EXPIRING_SOON categorization, POS sale blockage for expired goods, 1-click stock write-off with audit trail, and clearance markdown discounts.
+21. `test_21_product_batch_management_and_fefo`: Tests multi-batch inventory model, automated FEFO depletion during checkout, lot adjustment, quarantine/recall isolation, write-off disposal, and RBAC endpoint protection.
+22. `test_22_gst_configuration_and_invoices`: Tests Enterprise GST Configuration, B2B/B2C Tax Invoices, HSN summaries, intra-state CGST/SGST vs inter-state IGST splits, collision-free invoice numbering, printable HTML invoices, and GSTR reporting.
 
 ---
 

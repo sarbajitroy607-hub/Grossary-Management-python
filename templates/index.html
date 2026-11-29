@@ -473,17 +473,6 @@
         setCustomerMode(customerMode);
       }
     }
-        passHelp.style.display = 'inline';
-        btnText.textContent = 'Sign In to Cashier POS';
-      } else if (role === 'user') {
-        shiftSection.style.display = 'none';
-        custToggle.classList.remove('hidden');
-        guestRow.classList.remove('hidden');
-        passHelp.style.display = 'none';
-        setCustomerMode(customerMode);
-      }
-    }
-
     function setCustomerMode(mode) {
       customerMode = mode;
       const tabLogin = document.getElementById('tab-cust-login');
