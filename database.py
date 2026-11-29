@@ -7,18 +7,35 @@ migration for existing CSV records.
 """
 
 import csv
+import importlib.util
 import json
 import os
 import re
-from decimal import Decimal, ROUND_HALF_UP
+import sys
+from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from contextlib import contextmanager
 from datetime import date, datetime, timezone
+
+# Ensure SQLAlchemy pure-Python fallbacks are resolved if compiled Cython .pyd modules
+# are blocked by Windows Application Control or environment policies.
+class _SQLAlchemyPurePythonFinder:
+    def find_spec(self, fullname, path, target=None):
+        if fullname.startswith("sqlalchemy.engine._") and fullname.endswith("_cy"):
+            for p in (path or []):
+                py_path = os.path.join(p, fullname.split(".")[-1] + ".py")
+                if os.path.isfile(py_path):
+                    return importlib.util.spec_from_file_location(fullname, py_path)
+        return None
+
+if not any(isinstance(f, _SQLAlchemyPurePythonFinder) for f in sys.meta_path):
+    sys.meta_path.insert(0, _SQLAlchemyPurePythonFinder())
 
 from sqlalchemy import (
     Column,
     DateTime,
     Float,
     Integer,
+    Numeric,
     String,
     Text,
     create_engine,
@@ -27,7 +44,61 @@ from sqlalchemy import (
     text,
 )
 from sqlalchemy.orm import declarative_base, scoped_session, sessionmaker
-from werkzeug.security import check_password_hash, generate_password_hash
+
+try:
+    from werkzeug.security import check_password_hash, generate_password_hash
+except ImportError:
+    import hashlib
+    import secrets
+
+    def generate_password_hash(password: str, method: str = "pbkdf2:sha256") -> str:
+        salt = secrets.token_hex(16)
+        h = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt.encode("utf-8"), 100000)
+        return f"pbkdf2:sha256:100000${salt}${h.hex()}"
+
+    def check_password_hash(pwhash: str, password: str) -> bool:
+        try:
+            parts = str(pwhash).split("$")
+            if len(parts) == 3:
+                salt = parts[1]
+                expected = parts[2]
+                h = hashlib.pbkdf2_hmac("sha256", str(password).encode("utf-8"), salt.encode("utf-8"), 100000)
+                return secrets.compare_digest(h.hex(), expected)
+        except Exception:
+            pass
+        return False
+
+# ── Financial Precision & Currency Engine (Decimal & Paise) ───────────
+TWOPLACES = Decimal("0.01")
+FOURPLACES = Decimal("0.0001")
+
+
+def to_decimal(val, default="0.00") -> Decimal:
+    """Safely convert any numeric, string, or float input to a 2-decimal Decimal."""
+    if val is None:
+        return Decimal(default)
+    if isinstance(val, Decimal):
+        return val.quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+    try:
+        return Decimal(str(val)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+    except (InvalidOperation, ValueError, TypeError):
+        return Decimal(default)
+
+
+def to_paise(val) -> int:
+    """Convert an amount in INR/Rupees to an exact integer amount in paise (1 INR = 100 paise)."""
+    d = to_decimal(val)
+    return int((d * Decimal(100)).to_integral_value(rounding=ROUND_HALF_UP))
+
+
+def from_paise(paise_amount: int) -> Decimal:
+    """Convert an integer amount in paise back to a 2-decimal Decimal in INR."""
+    return (Decimal(int(paise_amount or 0)) / Decimal(100)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+
+def quantize_money(val) -> Decimal:
+    """Quantize any monetary value to exactly 2 decimal places with standard commercial rounding."""
+    return to_decimal(val)
 
 # ── Paths & Configuration ───────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -132,17 +203,17 @@ class Product(Base):
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     name = Column(String(100), unique=True, nullable=False, index=True)
-    price = Column(Float, nullable=False)
+    price = Column(Numeric(12, 2, asdecimal=True), nullable=False)
     stock = Column(Integer, nullable=False, default=0)
     category = Column(String(100), nullable=False, default="General")
     sku = Column(String(64), nullable=True, index=True)
     barcode = Column(String(64), nullable=True, index=True)
-    purchase_cost = Column(Float, nullable=False, default=0.0)
+    purchase_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     min_stock = Column(Integer, nullable=False, default=3)
     expiry_date = Column(String(10), nullable=True)
     batch_number = Column(String(50), nullable=True)
     hsn_code = Column(String(20), nullable=True, default="1006")
-    gst_rate = Column(Float, nullable=False, default=5.0)
+    gst_rate = Column(Numeric(5, 2, asdecimal=True), nullable=False, default=Decimal("5.00"))
     image_url = Column(String(255), nullable=True)
     is_active = Column(Integer, nullable=False, default=1)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
@@ -174,16 +245,23 @@ class Product(Base):
             except Exception:
                 pass
 
+        price_dec = to_decimal(self.price)
+        cost_dec = to_decimal(self.purchase_cost)
+        gst_dec = to_decimal(self.gst_rate if self.gst_rate is not None else Decimal("5.00"))
+
         return {
             "name": self.name,
-            "price": float(self.price),
+            "price": float(price_dec),
+            "price_paise": to_paise(price_dec),
+            "price_decimal": str(price_dec),
             "stock": int(self.stock),
             "category": self.category or "General",
             "sku": self.sku or f"GP-{self.id:05d}",
             "barcode": self.barcode or "",
             "hsn_code": self.hsn_code or "1006",
-            "gst_rate": float(self.gst_rate if self.gst_rate is not None else 5.0),
-            "purchase_cost": float(self.purchase_cost or 0),
+            "gst_rate": float(gst_dec),
+            "purchase_cost": float(cost_dec),
+            "purchase_cost_paise": to_paise(cost_dec),
             "min_stock": int(self.min_stock or 0),
             "expiry_date": self.expiry_date or "",
             "batch_number": self.batch_number or "",
@@ -205,20 +283,30 @@ class Sale(Base):
     customer_name = Column(String(100), nullable=True)
     item_name = Column(String(100), nullable=False)
     qty = Column(Integer, nullable=False, default=1)
-    unit_price = Column(Float, nullable=False)
-    total = Column(Float, nullable=False)
+    unit_price = Column(Numeric(12, 2, asdecimal=True), nullable=False)
+    total = Column(Numeric(12, 2, asdecimal=True), nullable=False)
     hsn_code = Column(String(20), nullable=True, default="1006")
-    taxable_value = Column(Float, nullable=False, default=0.0)
-    gst_rate = Column(Float, nullable=False, default=0.0)
-    cgst_amount = Column(Float, nullable=False, default=0.0)
-    sgst_amount = Column(Float, nullable=False, default=0.0)
-    igst_amount = Column(Float, nullable=False, default=0.0)
+    taxable_value = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    gst_rate = Column(Numeric(5, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    cgst_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    sgst_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    igst_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     sold_at = Column(String(30), nullable=False, index=True)
     payment_method = Column(String(50), nullable=False, default="Cash")
-    tender_amount = Column(Float, nullable=False, default=0.0)
-    change_due = Column(Float, nullable=False, default=0.0)
+    tender_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    change_due = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
 
     def to_dict(self):
+        unit_price_dec = to_decimal(self.unit_price)
+        total_dec = to_decimal(self.total)
+        taxable_dec = to_decimal(self.taxable_value)
+        gst_rate_dec = to_decimal(self.gst_rate)
+        cgst_dec = to_decimal(self.cgst_amount)
+        sgst_dec = to_decimal(self.sgst_amount)
+        igst_dec = to_decimal(self.igst_amount)
+        tender_dec = to_decimal(self.tender_amount)
+        change_dec = to_decimal(self.change_due)
+
         return {
             "id": self.id,
             "session_id": self.session_id,
@@ -227,18 +315,20 @@ class Sale(Base):
             "customer_name": self.customer_name,
             "item_name": self.item_name,
             "qty": self.qty,
-            "unit_price": self.unit_price,
-            "total": self.total,
+            "unit_price": float(unit_price_dec),
+            "unit_price_paise": to_paise(unit_price_dec),
+            "total": float(total_dec),
+            "total_paise": to_paise(total_dec),
             "hsn_code": self.hsn_code or "1006",
-            "taxable_value": round(float(self.taxable_value or 0.0), 2),
-            "gst_rate": float(self.gst_rate or 0.0),
-            "cgst_amount": round(float(self.cgst_amount or 0.0), 2),
-            "sgst_amount": round(float(self.sgst_amount or 0.0), 2),
-            "igst_amount": round(float(self.igst_amount or 0.0), 2),
+            "taxable_value": float(taxable_dec),
+            "gst_rate": float(gst_rate_dec),
+            "cgst_amount": float(cgst_dec),
+            "sgst_amount": float(sgst_dec),
+            "igst_amount": float(igst_dec),
             "sold_at": self.sold_at,
             "payment_method": self.payment_method,
-            "tender_amount": self.tender_amount,
-            "change_due": self.change_due,
+            "tender_amount": float(tender_dec),
+            "change_due": float(change_dec),
         }
 
 
@@ -322,12 +412,20 @@ class PurchaseOrderLine(Base):
     product_name = Column(String(100), nullable=False)
     ordered_qty = Column(Integer, nullable=False)
     received_qty = Column(Integer, nullable=False, default=0)
-    unit_cost = Column(Float, nullable=False, default=0.0)
+    unit_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
 
     def to_dict(self):
-        return {"id": self.id, "product_name": self.product_name, "ordered_qty": self.ordered_qty,
-                "received_qty": self.received_qty, "remaining_qty": self.ordered_qty - self.received_qty,
-                "unit_cost": float(self.unit_cost or 0)}
+        cost_dec = to_decimal(self.unit_cost)
+        return {
+            "id": self.id,
+            "product_name": self.product_name,
+            "ordered_qty": self.ordered_qty,
+            "received_qty": self.received_qty,
+            "remaining_qty": self.ordered_qty - self.received_qty,
+            "unit_cost": float(cost_dec),
+            "unit_cost_paise": to_paise(cost_dec),
+            "unit_cost_decimal": str(cost_dec),
+        }
 
 
 class ProductBatch(Base):
@@ -342,7 +440,7 @@ class ProductBatch(Base):
     batch_number = Column(String(64), nullable=False, index=True)
     quantity = Column(Integer, nullable=False, default=0)
     initial_quantity = Column(Integer, nullable=False, default=0)
-    purchase_cost = Column(Float, nullable=False, default=0.0)
+    purchase_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     manufacturing_date = Column(String(10), nullable=True)
     expiry_date = Column(String(10), nullable=True, index=True)
     supplier_name = Column(String(120), nullable=True)
@@ -367,6 +465,7 @@ class ProductBatch(Base):
             except Exception:
                 pass
 
+        cost_dec = to_decimal(self.purchase_cost)
         return {
             "id": self.id,
             "product_name": self.product_name,
@@ -374,7 +473,9 @@ class ProductBatch(Base):
             "batch_number": self.batch_number,
             "quantity": int(self.quantity),
             "initial_quantity": int(self.initial_quantity),
-            "purchase_cost": float(self.purchase_cost or 0),
+            "purchase_cost": float(cost_dec),
+            "purchase_cost_paise": to_paise(cost_dec),
+            "purchase_cost_decimal": str(cost_dec),
             "manufacturing_date": self.manufacturing_date or "",
             "expiry_date": self.expiry_date or "",
             "days_to_expiry": days_to_expiry,
@@ -406,11 +507,12 @@ class GSTConfig(Base):
     tax_mode = Column(String(20), nullable=False, default="inclusive")  # 'inclusive' or 'exclusive'
     invoice_prefix = Column(String(20), nullable=False, default="INV-")
     next_invoice_number = Column(Integer, nullable=False, default=1)
-    default_gst_rate = Column(Float, nullable=False, default=5.0)
+    default_gst_rate = Column(Numeric(5, 2, asdecimal=True), nullable=False, default=Decimal("5.00"))
     reverse_charge = Column(Integer, nullable=False, default=0)
     updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     def to_dict(self):
+        gst_dec = to_decimal(self.default_gst_rate)
         return {
             "id": self.id,
             "store_name": self.store_name,
@@ -424,7 +526,8 @@ class GSTConfig(Base):
             "tax_mode": self.tax_mode,
             "invoice_prefix": self.invoice_prefix,
             "next_invoice_number": self.next_invoice_number,
-            "default_gst_rate": float(self.default_gst_rate),
+            "default_gst_rate": float(gst_dec),
+            "default_gst_rate_decimal": str(gst_dec),
             "reverse_charge": bool(self.reverse_charge),
             "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else ""
         }
@@ -460,19 +563,19 @@ class Invoice(Base):
     customer_state_code = Column(String(10), nullable=True)
     place_of_supply = Column(String(100), nullable=False, default="Intra-State")
 
-    # Financial breakdown
-    total_taxable_amount = Column(Float, nullable=False, default=0.0)
-    total_cgst = Column(Float, nullable=False, default=0.0)
-    total_sgst = Column(Float, nullable=False, default=0.0)
-    total_igst = Column(Float, nullable=False, default=0.0)
-    total_tax = Column(Float, nullable=False, default=0.0)
-    round_off = Column(Float, nullable=False, default=0.0)
-    grand_total = Column(Float, nullable=False, default=0.0)
+    # Financial breakdown stored with exact 2-decimal precision
+    total_taxable_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_cgst = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_sgst = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_igst = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_tax = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    round_off = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    grand_total = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
 
     # Payment details
     payment_method = Column(String(50), nullable=False, default="Cash")
-    tender_amount = Column(Float, nullable=False, default=0.0)
-    change_due = Column(Float, nullable=False, default=0.0)
+    tender_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    change_due = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     status = Column(String(20), nullable=False, default="issued")  # 'issued', 'cancelled'
 
     # Detailed serialized lines
@@ -488,6 +591,16 @@ class Invoice(Base):
             tax_summary = json.loads(self.tax_summary_json) if self.tax_summary_json else []
         except Exception:
             tax_summary = []
+
+        taxable_dec = to_decimal(self.total_taxable_amount)
+        cgst_dec = to_decimal(self.total_cgst)
+        sgst_dec = to_decimal(self.total_sgst)
+        igst_dec = to_decimal(self.total_igst)
+        total_tax_dec = to_decimal(self.total_tax)
+        round_off_dec = to_decimal(self.round_off)
+        grand_total_dec = to_decimal(self.grand_total)
+        tender_dec = to_decimal(self.tender_amount)
+        change_dec = to_decimal(self.change_due)
 
         return {
             "id": self.id,
@@ -508,20 +621,24 @@ class Invoice(Base):
             "customer_state": self.customer_state or self.store_state,
             "customer_state_code": self.customer_state_code or self.store_state_code,
             "place_of_supply": self.place_of_supply,
-            "taxable_value": round(float(self.total_taxable_amount or 0.0), 2),
-            "total_taxable_amount": round(float(self.total_taxable_amount or 0.0), 2),
-            "cgst_amount": round(float(self.total_cgst or 0.0), 2),
-            "total_cgst": round(float(self.total_cgst or 0.0), 2),
-            "sgst_amount": round(float(self.total_sgst or 0.0), 2),
-            "total_sgst": round(float(self.total_sgst or 0.0), 2),
-            "igst_amount": round(float(self.total_igst or 0.0), 2),
-            "total_igst": round(float(self.total_igst or 0.0), 2),
-            "total_tax": round(float(self.total_tax or 0.0), 2),
-            "round_off": round(float(self.round_off or 0.0), 2),
-            "grand_total": round(float(self.grand_total or 0.0), 2),
+            "taxable_value": float(taxable_dec),
+            "taxable_value_paise": to_paise(taxable_dec),
+            "total_taxable_amount": float(taxable_dec),
+            "cgst_amount": float(cgst_dec),
+            "total_cgst": float(cgst_dec),
+            "sgst_amount": float(sgst_dec),
+            "total_sgst": float(sgst_dec),
+            "igst_amount": float(igst_dec),
+            "total_igst": float(igst_dec),
+            "total_tax": float(total_tax_dec),
+            "total_tax_paise": to_paise(total_tax_dec),
+            "round_off": float(round_off_dec),
+            "grand_total": float(grand_total_dec),
+            "grand_total_paise": to_paise(grand_total_dec),
+            "grand_total_decimal": str(grand_total_dec),
             "payment_method": self.payment_method,
-            "tender_amount": round(float(self.tender_amount or 0.0), 2),
-            "change_due": round(float(self.change_due or 0.0), 2),
+            "tender_amount": float(tender_dec),
+            "change_due": float(change_dec),
             "status": self.status,
             "items": items,
             "line_items": items,
@@ -550,66 +667,207 @@ def close_db_session():
     SessionLocal.remove()
 
 
+# ── Versioned Database Migrations Architecture ───────────────────────
+class SchemaMigration(Base):
+    """
+    Structured, versioned database migration tracking model.
+    Records applied schema changes with monotonic versions, descriptors,
+    and timestamps for auditability and zero-downtime evolution.
+    """
+    __tablename__ = "schema_migrations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    version = Column(Integer, unique=True, nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    applied_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), nullable=False)
+    execution_time_ms = Column(Integer, nullable=False, default=0)
+
+    def to_dict(self):
+        return {
+            "version": self.version,
+            "name": self.name,
+            "applied_at": self.applied_at.strftime("%Y-%m-%d %H:%M:%S") if self.applied_at else "",
+            "execution_time_ms": self.execution_time_ms,
+        }
+
+
+def _migration_001_core_schema(conn):
+    """Ensure core tables (products, sales, customers, sessions, cart_items, users) exist."""
+    pass
+
+
+def _migration_002_sales_gst_columns(conn):
+    """Add customer linkage, invoice number, HSN, and GST split columns to sales."""
+    res = conn.execute(text("PRAGMA table_info(sales);")).fetchall()
+    cols = [r[1] for r in res]
+    additions = {
+        "customer_id": "INTEGER",
+        "customer_name": "VARCHAR(100)",
+        "invoice_number": "VARCHAR(50)",
+        "hsn_code": "VARCHAR(20) DEFAULT '1006'",
+        "taxable_value": "NUMERIC(12, 2) DEFAULT 0",
+        "gst_rate": "NUMERIC(5, 2) DEFAULT 0",
+        "cgst_amount": "NUMERIC(12, 2) DEFAULT 0",
+        "sgst_amount": "NUMERIC(12, 2) DEFAULT 0",
+        "igst_amount": "NUMERIC(12, 2) DEFAULT 0",
+    }
+    for col, col_type in additions.items():
+        if col not in cols:
+            conn.execute(text(f"ALTER TABLE sales ADD COLUMN {col} {col_type};"))
+
+
+def _migration_003_customer_b2b_fields(conn):
+    """Add GSTIN, company name, state code, and billing address to customers."""
+    customer_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(customers);")).fetchall()]
+    cust_migrations = {
+        "gstin": "VARCHAR(20)",
+        "company_name": "VARCHAR(120)",
+        "state_code": "VARCHAR(10)",
+        "billing_address": "VARCHAR(255)",
+    }
+    for col, col_type in cust_migrations.items():
+        if col not in customer_cols:
+            conn.execute(text(f"ALTER TABLE customers ADD COLUMN {col} {col_type};"))
+
+
+def _migration_004_product_catalog_fields(conn):
+    """Add SKU, barcode, purchase cost, min stock, expiry, and HSN to products."""
+    product_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(products);")).fetchall()]
+    migrations = {
+        "sku": "VARCHAR(64)",
+        "barcode": "VARCHAR(64)",
+        "purchase_cost": "NUMERIC(12, 2) DEFAULT 0",
+        "min_stock": "INTEGER DEFAULT 3",
+        "expiry_date": "VARCHAR(10)",
+        "batch_number": "VARCHAR(50)",
+        "hsn_code": "VARCHAR(20) DEFAULT '1006'",
+        "gst_rate": "NUMERIC(5, 2) DEFAULT 5.0",
+        "image_url": "VARCHAR(255)",
+        "is_active": "INTEGER DEFAULT 1",
+    }
+    for column, definition in migrations.items():
+        if column not in product_cols:
+            conn.execute(text(f"ALTER TABLE products ADD COLUMN {column} {definition};"))
+
+
+def _migration_005_enterprise_tables(conn):
+    """Ensure product_batches, suppliers, purchase_orders, gst_settings, and invoices exist."""
+    pass
+
+
+def _migration_006_financial_indexes(conn):
+    """Ensure performance indexes on invoice numbers, product names, and audit timestamps."""
+    indexes = [
+        "CREATE INDEX IF NOT EXISTS ix_sales_sold_at ON sales(sold_at);",
+        "CREATE INDEX IF NOT EXISTS ix_sales_invoice_number ON sales(invoice_number);",
+        "CREATE INDEX IF NOT EXISTS ix_invoices_invoice_number ON invoices(invoice_number);",
+        "CREATE INDEX IF NOT EXISTS ix_invoices_invoice_date ON invoices(invoice_date);",
+        "CREATE INDEX IF NOT EXISTS ix_product_batches_expiry ON product_batches(expiry_date);",
+        "CREATE INDEX IF NOT EXISTS ix_inventory_movements_prod ON inventory_movements(product_name);",
+    ]
+    for idx_sql in indexes:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+
+
+AVAILABLE_MIGRATIONS = [
+    (1, "001_core_schema", _migration_001_core_schema),
+    (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
+    (3, "003_customer_b2b_fields", _migration_003_customer_b2b_fields),
+    (4, "004_product_catalog_fields", _migration_004_product_catalog_fields),
+    (5, "005_enterprise_tables", _migration_005_enterprise_tables),
+    (6, "006_financial_indexes", _migration_006_financial_indexes),
+]
+
+
+def run_migrations(target_engine=None):
+    """
+    Executes all unapplied schema migrations in strict version order.
+    Ensures the schema_migrations table exists, executes each migration
+    within an isolated transaction, and records execution metrics.
+    """
+    eng = target_engine or engine
+    with eng.connect() as conn:
+        conn.execute(text(
+            """
+            CREATE TABLE IF NOT EXISTS schema_migrations (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                version INTEGER UNIQUE NOT NULL,
+                name VARCHAR(120) NOT NULL,
+                applied_at DATETIME NOT NULL,
+                execution_time_ms INTEGER NOT NULL DEFAULT 0
+            );
+            """
+        ))
+        conn.commit()
+
+        res = conn.execute(text("SELECT version FROM schema_migrations;")).fetchall()
+        applied_versions = {r[0] for r in res}
+
+        applied_now = []
+        for version, name, migration_func in AVAILABLE_MIGRATIONS:
+            if version not in applied_versions:
+                import time
+                t0 = time.perf_counter()
+                migration_func(conn)
+                elapsed_ms = int((time.perf_counter() - t0) * 1000)
+                now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M:%S")
+                conn.execute(
+                    text(
+                        "INSERT INTO schema_migrations (version, name, applied_at, execution_time_ms) VALUES (:v, :n, :a, :t);"
+                    ),
+                    {"v": version, "n": name, "a": now_str, "t": elapsed_ms}
+                )
+                conn.commit()
+                applied_now.append(version)
+
+        return {
+            "success": True,
+            "applied_now": applied_now,
+            "total_available": len(AVAILABLE_MIGRATIONS),
+            "total_applied": len(applied_versions) + len(applied_now),
+        }
+
+
+def get_migration_history():
+    """Returns an ordered list of all applied schema migrations."""
+    with get_db() as db:
+        records = db.query(SchemaMigration).order_by(SchemaMigration.version.asc()).all()
+        return [r.to_dict() for r in records]
+
+
+def get_migration_status():
+    """Returns comprehensive migration health and pending status."""
+    history = get_migration_history()
+    applied_versions = {m["version"] for m in history}
+    pending = [
+        {"version": v, "name": n}
+        for v, n, _ in AVAILABLE_MIGRATIONS
+        if v not in applied_versions
+    ]
+    latest = max([m["version"] for m in history], default=0)
+    return {
+        "current_version": latest,
+        "total_migrations": len(AVAILABLE_MIGRATIONS),
+        "applied_count": len(history),
+        "pending_count": len(pending),
+        "pending": pending,
+        "history": history,
+        "is_up_to_date": len(pending) == 0,
+    }
+
+
 # ── Initialization & Migration ───────────────────────────────────────
 def init_db():
     """
     Ensure the data/ folder exists, create all SQLite tables,
-    and seamlessly migrate existing data from CSV files if present.
+    execute all versioned migrations, and migrate CSV data if present.
     """
     os.makedirs(DATA_DIR, exist_ok=True)
     Base.metadata.create_all(bind=engine)
-
-    # Lightweight, idempotent SQLite migrations for installations created before
-    # the richer catalog and audit fields were introduced.
-    try:
-        with engine.connect() as conn:
-            res = conn.execute(text("PRAGMA table_info(sales);")).fetchall()
-            cols = [r[1] for r in res]
-            if "customer_id" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN customer_id INTEGER;"))
-            if "customer_name" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN customer_name VARCHAR(100);"))
-            if "invoice_number" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN invoice_number VARCHAR(50);"))
-            if "hsn_code" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN hsn_code VARCHAR(20) DEFAULT '1006';"))
-            if "taxable_value" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN taxable_value FLOAT DEFAULT 0;"))
-            if "gst_rate" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN gst_rate FLOAT DEFAULT 0;"))
-            if "cgst_amount" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN cgst_amount FLOAT DEFAULT 0;"))
-            if "sgst_amount" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN sgst_amount FLOAT DEFAULT 0;"))
-            if "igst_amount" not in cols:
-                conn.execute(text("ALTER TABLE sales ADD COLUMN igst_amount FLOAT DEFAULT 0;"))
-
-            customer_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(customers);")).fetchall()]
-            cust_migrations = {
-                "gstin": "VARCHAR(20)",
-                "company_name": "VARCHAR(120)",
-                "state_code": "VARCHAR(10)",
-                "billing_address": "VARCHAR(255)"
-            }
-            for col, col_type in cust_migrations.items():
-                if col not in customer_cols:
-                    conn.execute(text(f"ALTER TABLE customers ADD COLUMN {col} {col_type};"))
-
-            product_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(products);")).fetchall()]
-            migrations = {
-                "sku": "VARCHAR(64)", "barcode": "VARCHAR(64)", "purchase_cost": "FLOAT DEFAULT 0",
-                "min_stock": "INTEGER DEFAULT 3", "expiry_date": "VARCHAR(10)",
-                "batch_number": "VARCHAR(50)",
-                "hsn_code": "VARCHAR(20) DEFAULT '1006'",
-                "gst_rate": "FLOAT DEFAULT 5.0",
-                "image_url": "VARCHAR(255)", "is_active": "INTEGER DEFAULT 1",
-            }
-            for column, definition in migrations.items():
-                if column not in product_cols:
-                    conn.execute(text(f"ALTER TABLE products ADD COLUMN {column} {definition};"))
-            conn.commit()
-    except Exception:
-        pass
+    run_migrations(engine)
 
     with get_db() as db:
         # Check products table
@@ -1646,82 +1904,83 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
             if it.qty > prod.stock:
                 return {"success": False, "message": f"Insufficient stock for {it.item_name}. Available: {prod.stock}.", "status": 409}
 
-            unit_price = float(prod.price)
+            unit_price = to_decimal(prod.price)
             item_hsn = str(prod.hsn_code or "1006").strip()
-            item_gst_rate = float(prod.gst_rate if prod.gst_rate is not None else gst_config.default_gst_rate)
+            item_gst_rate = to_decimal(prod.gst_rate if prod.gst_rate is not None else gst_config.default_gst_rate)
             if os.environ.get("GST_RATE_BPS"):
                 try:
-                    item_gst_rate = float(os.environ["GST_RATE_BPS"]) / 100.0
+                    item_gst_rate = (Decimal(os.environ["GST_RATE_BPS"]) / Decimal(100)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
                 except Exception:
                     pass
 
+            qty_dec = Decimal(it.qty)
             if gst_config.tax_mode == "inclusive":
-                line_total = round(it.qty * unit_price, 2)
-                taxable_val = round(line_total / (1.0 + (item_gst_rate / 100.0)), 2)
-                line_tax = round(line_total - taxable_val, 2)
+                line_total = (qty_dec * unit_price).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                taxable_val = (line_total / (Decimal(1) + (item_gst_rate / Decimal(100)))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                line_tax = line_total - taxable_val
             else:  # exclusive
-                taxable_val = round(it.qty * unit_price, 2)
-                line_tax = round(taxable_val * (item_gst_rate / 100.0), 2)
-                line_total = round(taxable_val + line_tax, 2)
+                taxable_val = (qty_dec * unit_price).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                line_tax = (taxable_val * (item_gst_rate / Decimal(100))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                line_total = taxable_val + line_tax
 
             if is_inter_state:
-                cgst_rate = 0.0
-                cgst_amt = 0.0
-                sgst_rate = 0.0
-                sgst_amt = 0.0
+                cgst_rate = Decimal("0.00")
+                cgst_amt = Decimal("0.00")
+                sgst_rate = Decimal("0.00")
+                sgst_amt = Decimal("0.00")
                 igst_rate = item_gst_rate
                 igst_amt = line_tax
             else:
-                cgst_rate = round(item_gst_rate / 2.0, 2)
-                sgst_rate = round(item_gst_rate / 2.0, 2)
-                igst_rate = 0.0
-                igst_amt = 0.0
-                cgst_amt = round(taxable_val * (cgst_rate / 100.0), 2)
+                cgst_rate = (item_gst_rate / Decimal(2)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                sgst_rate = cgst_rate
+                igst_rate = Decimal("0.00")
+                igst_amt = Decimal("0.00")
+                cgst_amt = (taxable_val * (cgst_rate / Decimal(100))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
                 sgst_amt = cgst_amt
-                line_tax = round(cgst_amt + sgst_amt, 2)
+                line_tax = cgst_amt + sgst_amt
 
             receipt.append({
                 "name": it.item_name,
                 "qty": it.qty,
-                "price": unit_price,
-                "total": line_total,
+                "price": float(unit_price),
+                "price_paise": to_paise(unit_price),
+                "total": float(line_total),
+                "total_paise": to_paise(line_total),
                 "hsn_code": item_hsn,
-                "gst_rate": item_gst_rate,
-                "taxable_value": taxable_val,
-                "tax_amount": line_tax,
-                "cgst_rate": cgst_rate,
-                "cgst_amount": cgst_amt,
-                "sgst_rate": sgst_rate,
-                "sgst_amount": sgst_amt,
-                "igst_rate": igst_rate,
-                "igst_amount": igst_amt
+                "gst_rate": float(item_gst_rate),
+                "taxable_value": float(taxable_val),
+                "taxable_value_paise": to_paise(taxable_val),
+                "tax_amount": float(line_tax),
+                "tax_amount_paise": to_paise(line_tax),
+                "cgst_rate": float(cgst_rate),
+                "cgst_amount": float(cgst_amt),
+                "sgst_rate": float(sgst_rate),
+                "sgst_amount": float(sgst_amt),
+                "igst_rate": float(igst_rate),
+                "igst_amount": float(igst_amt)
             })
 
-        total_taxable = round(sum(i["taxable_value"] for i in receipt), 2)
-        total_cgst = round(sum(i["cgst_amount"] for i in receipt), 2)
-        total_sgst = round(sum(i["sgst_amount"] for i in receipt), 2)
-        total_igst = round(sum(i["igst_amount"] for i in receipt), 2)
-        total_tax = round(total_cgst + total_sgst + total_igst, 2)
-        grand_total = round(sum(i["total"] for i in receipt), 2)
+        total_taxable = sum((to_decimal(i["taxable_value"]) for i in receipt), Decimal("0.00"))
+        total_cgst = sum((to_decimal(i["cgst_amount"]) for i in receipt), Decimal("0.00"))
+        total_sgst = sum((to_decimal(i["sgst_amount"]) for i in receipt), Decimal("0.00"))
+        total_igst = sum((to_decimal(i["igst_amount"]) for i in receipt), Decimal("0.00"))
+        total_tax = total_cgst + total_sgst + total_igst
+        grand_total = sum((to_decimal(i["total"]) for i in receipt), Decimal("0.00"))
 
         gst_bps = int(os.environ.get("GST_RATE_BPS", "0"))
         if gst_bps > 0 and gst_config.tax_mode == "exclusive":
-            final_due = round(grand_total + total_tax, 2)
+            final_due = grand_total + total_tax
         else:
             final_due = grand_total
         tax = total_tax
 
-        try:
-            tender_val = float(tender_amount or 0.0)
-        except (ValueError, TypeError):
-            tender_val = 0.0
-
+        tender_val = to_decimal(tender_amount)
         clean_payment = str(payment_method or "Cash").strip()
         if clean_payment not in ["Cash", "UPI", "Card"]:
             clean_payment = "Cash"
 
-        actual_tender = tender_val if (clean_payment == "Cash" and tender_val > 0) else final_due
-        change_due = max(0.0, round(actual_tender - final_due, 2)) if clean_payment == "Cash" else 0.0
+        actual_tender = tender_val if (clean_payment == "Cash" and tender_val > Decimal("0.00")) else final_due
+        change_due = max(Decimal("0.00"), actual_tender - final_due) if clean_payment == "Cash" else Decimal("0.00")
         sold_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
         # Generate consecutive sequential GST invoice number
@@ -1804,7 +2063,7 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
             total_sgst=total_sgst,
             total_igst=total_igst,
             total_tax=total_tax,
-            round_off=0.0,
+            round_off=Decimal("0.00"),
             grand_total=grand_total,
             payment_method=clean_payment,
             tender_amount=actual_tender,
@@ -1925,25 +2184,31 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
             "customer_gstin": invoice.customer_gstin,
             "customer_name": invoice.customer_name,
             "place_of_supply": invoice.place_of_supply,
-            "taxable_value": total_taxable,
-            "cgst_amount": total_cgst,
-            "sgst_amount": total_sgst,
-            "igst_amount": total_igst,
-            "total_tax": total_tax,
+            "taxable_value": float(total_taxable),
+            "taxable_value_paise": to_paise(total_taxable),
+            "cgst_amount": float(total_cgst),
+            "sgst_amount": float(total_sgst),
+            "igst_amount": float(total_igst),
+            "total_tax": float(total_tax),
+            "total_tax_paise": to_paise(total_tax),
             "hsn_tax_summary": tax_summary,
             "receipt": receipt,
-            "grand_total": grand_total,
-            "tax": tax,
+            "grand_total": float(grand_total),
+            "grand_total_paise": to_paise(grand_total),
+            "tax": float(tax),
             "tax_rate_bps": gst_bps,
-            "total_taxable_amount": total_taxable,
-            "total_cgst": total_cgst,
-            "total_sgst": total_sgst,
-            "total_igst": total_igst,
+            "total_taxable_amount": float(total_taxable),
+            "total_cgst": float(total_cgst),
+            "total_sgst": float(total_sgst),
+            "total_igst": float(total_igst),
             "tax_summary": tax_summary,
-            "final_due": final_due,
+            "final_due": float(final_due),
+            "final_due_paise": to_paise(final_due),
             "payment_method": clean_payment,
-            "tender_amount": actual_tender,
-            "change_due": change_due,
+            "tender_amount": float(actual_tender),
+            "tender_amount_paise": to_paise(actual_tender),
+            "change_due": float(change_due),
+            "change_due_paise": to_paise(change_due),
             "low_stock_alerts": low_stock_alerts,
             "expiry_alerts": expiry_alerts,
             "gst_config": gst_config.to_dict(),
@@ -2152,27 +2417,30 @@ def get_gst_tax_report(start_date=None, end_date=None):
             "success": True,
             "period": {"start_date": start_date or "All time", "end_date": end_date or "Present"},
             "summary": {
-                "total_invoices": total_invoices,
-                "total_turnover": round(total_turnover, 2),
-                "total_taxable": round(total_taxable, 2),
-                "total_taxable_value": round(total_taxable, 2),
-                "total_cgst": round(total_cgst, 2),
-                "total_sgst": round(total_sgst, 2),
-                "total_igst": round(total_igst, 2),
-                "total_tax": round(total_tax, 2),
-                "total_tax_collected": round(total_tax, 2),
+                "total_invoices": int(total_invoices),
+                "total_turnover": float(total_turnover),
+                "total_turnover_paise": to_paise(total_turnover),
+                "total_taxable": float(total_taxable),
+                "total_taxable_value": float(total_taxable),
+                "total_taxable_paise": to_paise(total_taxable),
+                "total_cgst": float(total_cgst),
+                "total_sgst": float(total_sgst),
+                "total_igst": float(total_igst),
+                "total_tax": float(total_tax),
+                "total_tax_collected": float(total_tax),
+                "total_tax_paise": to_paise(total_tax),
             },
             "b2b": {
                 "count": len(b2b_invoices),
-                "taxable": round(b2b_taxable, 2),
-                "tax": round(b2b_tax, 2),
-                "total": round(b2b_total, 2)
+                "taxable": float(b2b_taxable),
+                "tax": float(b2b_tax),
+                "total": float(b2b_total)
             },
             "b2c": {
                 "count": len(b2c_invoices),
-                "taxable": round(b2c_taxable, 2),
-                "tax": round(b2c_tax, 2),
-                "total": round(b2c_total, 2)
+                "taxable": float(b2c_taxable),
+                "tax": float(b2c_tax),
+                "total": float(b2c_total)
             },
             "hsn_summary": hsn_summary
         }

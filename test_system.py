@@ -1214,6 +1214,129 @@ class TestDatabaseAndAPI(unittest.TestCase):
         report_hsns = {h["hsn_code"] for h in report_data.get("hsn_summary", [])}
         self.assertIn("1006", report_hsns)
 
+    def test_23_financial_precision_and_paise_integrity(self):
+        """
+        Verify financial precision mechanics:
+        - Exact Decimal arithmetic without binary floating-point drift
+        - Integer paise conversions (1 INR = 100 paise)
+        - Database models preserve 2-decimal precision (Numeric columns)
+        - Product, Sale, Batch, and Invoice dictionaries include exact paise fields
+        """
+        from decimal import Decimal
+        # 1. Decimal utilities
+        self.assertEqual(database.to_decimal("123.456"), Decimal("123.46"))
+        self.assertEqual(database.to_decimal(19.99), Decimal("19.99"))
+        self.assertEqual(database.to_decimal(None), Decimal("0.00"))
+        self.assertEqual(database.to_paise("19.99"), 1999)
+        self.assertEqual(database.to_paise(0.01), 1)
+        self.assertEqual(database.from_paise(1999), Decimal("19.99"))
+        self.assertEqual(database.quantize_money("49.994"), Decimal("49.99"))
+
+        # 2. Product financial fields
+        p_name = f"precision_tea_{uuid.uuid4().hex[:6]}"
+        create_res = database.create_product(
+            name=p_name,
+            price=249.75,
+            stock=50,
+            category="Beverages",
+            purchase_cost=180.25,
+            min_stock=5,
+            gst_rate=18.0
+        )
+        self.assertTrue(create_res["success"])
+        prod = database.get_product(p_name)
+        self.assertEqual(prod["price"], 249.75)
+        self.assertEqual(prod["price_paise"], 24975)
+        self.assertEqual(prod["purchase_cost"], 180.25)
+        self.assertEqual(prod["purchase_cost_paise"], 18025)
+
+        # 3. Batch financial fields
+        b_res = database.create_product_batch(
+            product_name=p_name,
+            batch_number=f"BATCH-{uuid.uuid4().hex[:6]}",
+            quantity=20,
+            purchase_cost=175.50
+        )
+        self.assertTrue(b_res["success"])
+        batch = b_res["batch"]
+        self.assertEqual(batch["purchase_cost"], 175.50)
+        self.assertEqual(batch["purchase_cost_paise"], 17550)
+
+        # 4. Atomic checkout exact monetary sums
+        sid = f"sess-{uuid.uuid4().hex}"
+        cart_res = database.reserve_stock_and_add_to_cart(sid, p_name, 3)
+        self.assertTrue(cart_res["success"])
+        chk_res = database.atomic_checkout(session_id=sid, payment_method="Cash", tender_amount=1000.0)
+        self.assertTrue(chk_res["success"])
+        self.assertIn("grand_total_paise", chk_res)
+        self.assertIn("change_due_paise", chk_res)
+        self.assertEqual(chk_res["grand_total_paise"], int(round(chk_res["grand_total"] * 100)))
+
+        # 5. Verify recorded sale has paise
+        sales = database.get_sales_history(limit=5)
+        latest_sale = sales[0]
+        self.assertIn("unit_price_paise", latest_sale)
+        self.assertIn("total_paise", latest_sale)
+        self.assertEqual(latest_sale["total_paise"], int(round(latest_sale["total"] * 100)))
+
+    def test_24_security_persistent_secret_key(self):
+        """
+        Verify cryptographic secret key generation & security:
+        - app.secret_key is set and has high entropy (>= 32 bytes / 64 hex chars)
+        - Old hardcoded fallback key 'kiryana_store_secret_key_2024' is removed
+        - get_or_create_secret_key() creates and reuses persistent key in data/.secret_key
+        """
+        from app import app, get_or_create_secret_key
+
+        # Key must not match old insecure hardcoded value
+        self.assertIsNotNone(app.secret_key)
+        self.assertNotEqual(app.secret_key, "kiryana_store_secret_key_2024")
+        self.assertGreaterEqual(len(app.secret_key), 32)
+
+        # Persistent storage check
+        key_file = os.path.join(database.DATA_DIR, ".secret_key")
+        self.assertTrue(os.path.exists(key_file), ".secret_key file should exist in data/")
+
+        # Reading again returns the identical persistent key
+        key1 = get_or_create_secret_key()
+        key2 = get_or_create_secret_key()
+        self.assertEqual(key1, key2)
+
+    def test_25_versioned_schema_migrations(self):
+        """
+        Verify structured, versioned database migration system:
+        - schema_migrations table tracks applied migrations with timestamps
+        - get_migration_status() reports up-to-date state
+        - run_migrations() is idempotent and safe to re-run
+        - Admin API endpoint /api/admin/migrations reports migration history
+        """
+        # 1. Status checks
+        status = database.get_migration_status()
+        self.assertTrue(status["is_up_to_date"])
+        self.assertGreaterEqual(status["current_version"], 6)
+        self.assertEqual(status["pending_count"], 0)
+        self.assertGreaterEqual(len(status["history"]), 6)
+
+        # Verify version records
+        versions = [m["version"] for m in status["history"]]
+        self.assertEqual(versions, sorted(versions))
+        self.assertIn(1, versions)
+        self.assertIn(6, versions)
+
+        # 2. Idempotent re-run
+        run_res = database.run_migrations()
+        self.assertTrue(run_res["success"])
+        self.assertEqual(len(run_res["applied_now"]), 0, "No migrations should be re-applied")
+
+        # 3. Admin API endpoint
+        self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        api_res = self.client.get("/api/admin/migrations")
+        self.assertEqual(api_res.status_code, 200)
+        api_data = api_res.get_json()
+        self.assertTrue(api_data["success"])
+        self.assertTrue(api_data["status"]["is_up_to_date"])
+        self.assertGreaterEqual(len(api_data["history"]), 6)
+
 
 if __name__ == "__main__":
     unittest.main()

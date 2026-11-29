@@ -1,13 +1,64 @@
 import os
+import secrets
 import sys
 import uuid
 from datetime import timedelta
 from functools import wraps
-from flask import Flask, render_template, request, jsonify, session, redirect, url_for, render_template_string
+
+try:
+    from flask import (
+        Flask, render_template, request, jsonify, session,
+        redirect, url_for, render_template_string
+    )
+    HAS_FLASK = True
+except ImportError:
+    from standalone_flask_shim import (
+        Flask, render_template, request, jsonify, session,
+        redirect, url_for, render_template_string
+    )
+    HAS_FLASK = False
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 if BASE_DIR not in sys.path:
     sys.path.insert(0, BASE_DIR)
+
+
+def get_or_create_secret_key():
+    """
+    Retrieve or generate a cryptographically strong 256-bit secret key.
+    Checks environment variable FLASK_SECRET_KEY/SECRET_KEY first.
+    If absent, loads or persists a generated key in data/.secret_key,
+    eliminating insecure hardcoded default values.
+    """
+    env_key = os.environ.get("FLASK_SECRET_KEY") or os.environ.get("SECRET_KEY")
+    if env_key and str(env_key).strip():
+        return str(env_key).strip()
+
+    data_dir = os.path.join(BASE_DIR, "data")
+    os.makedirs(data_dir, exist_ok=True)
+    key_file = os.path.join(data_dir, ".secret_key")
+
+    if os.path.exists(key_file):
+        try:
+            with open(key_file, "r", encoding="utf-8") as f:
+                saved = f.read().strip()
+                if saved and len(saved) >= 32:
+                    return saved
+        except Exception:
+            pass
+
+    token = secrets.token_hex(32)
+    try:
+        with open(key_file, "w", encoding="utf-8") as f:
+            f.write(token)
+        if hasattr(os, "chmod"):
+            try:
+                os.chmod(key_file, 0o600)
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return token
 
 from database import (
     init_db, get_all_products, get_product, get_product_by_code,
@@ -26,7 +77,8 @@ from database import (
     get_expiry_alerts, write_off_expired_stock, markdown_product_price,
     create_product_batch, get_product_batches, get_product_batch_by_id,
     adjust_product_batch, recall_product_batch, write_off_product_batch,
-    get_gst_config, update_gst_config, get_invoices, get_invoice_by_id_or_number, get_gst_tax_report
+    get_gst_config, update_gst_config, get_invoices, get_invoice_by_id_or_number, get_gst_tax_report,
+    get_migration_status, get_migration_history, run_migrations
 )
 
 app = Flask(
@@ -34,7 +86,7 @@ app = Flask(
     template_folder=os.path.join(BASE_DIR, "templates"),
     static_folder=os.path.join(BASE_DIR, "static")
 )
-app.secret_key = os.environ.get('SECRET_KEY', 'kiryana_store_secret_key_2024')
+app.secret_key = get_or_create_secret_key()
 app.config['SESSION_COOKIE_HTTPONLY'] = True
 app.config['SESSION_COOKIE_SAMESITE'] = 'Lax'
 app.permanent_session_lifetime = timedelta(hours=8)
@@ -885,6 +937,18 @@ def api_admin_gst_tax_report():
     end_date = request.args.get("end_date")
     report = get_gst_tax_report(start_date=start_date, end_date=end_date)
     return jsonify(report)
+
+
+# ── Database Schema Migrations API ───────────────────────────────────
+@app.route("/api/admin/migrations", methods=["GET", "POST"])
+@admin_required
+def api_admin_migrations():
+    """Manage and inspect versioned database schema migrations."""
+    if request.method == "POST":
+        res = run_migrations()
+        return jsonify(res)
+    status = get_migration_status()
+    return jsonify({"success": True, "status": status, "history": status.get("history", [])})
 
 
 # ── Customer Auth API ────────────────────────────────────────────────
