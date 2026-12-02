@@ -1461,6 +1461,125 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertTrue(any(c["category"] == "Oils" for c in pnl["category_breakdown"]))
         self.assertGreater(pnl["inventory_valuation"]["retail_value"], 0)
 
+    def test_27_productwise_profit_analysis_and_periodic_reports(self):
+        """
+        Verify Product-Wise Profit Analysis and Daily/Weekly/Monthly Financial Reports:
+        - RBAC 403 enforcement on /api/admin/financial/product-profit and /api/admin/financial/reports
+        - SKU-level profitability, margin %, shrinkage deduction, performance tier classification & filtering
+        - Unsold product dead-stock visibility (NO_SALES tier)
+        - Daily (YYYY-MM-DD), Weekly (YYYY-Www), and Monthly (YYYY-MM) financial aggregations
+        - Exact integer paise accounting invariants across all periodic rollups
+        """
+        # 1. RBAC protection
+        self.assertEqual(self.client.get("/api/admin/financial/product-profit").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/financial/reports?granularity=daily").status_code, 403)
+
+        # Admin login
+        login_res = self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        self.assertEqual(login_res.status_code, 200)
+
+        # 2. Setup 3 products: High-margin star, Low-margin watch, and Unsold dead stock
+        uid = uuid.uuid4().hex[:6]
+        star_item = f"star_almonds_{uid}"
+        low_item = f"low_sugar_{uid}"
+        dead_item = f"dead_spices_{uid}"
+
+        self.assertTrue(database.create_product(
+            name=star_item, price=500.00, stock=0, category="Snacks",
+            purchase_cost=250.00, gst_rate=5.0
+        )["success"])
+        star_batch = database.create_product_batch(
+            product_name=star_item, batch_number=f"LOT-ST-{uid}", quantity=10, purchase_cost=250.00
+        )
+        self.assertTrue(star_batch["success"])
+
+        self.assertTrue(database.create_product(
+            name=low_item, price=105.00, stock=0, category="Staples",
+            purchase_cost=98.00, gst_rate=5.0
+        )["success"])
+        low_batch = database.create_product_batch(
+            product_name=low_item, batch_number=f"LOT-LW-{uid}", quantity=10, purchase_cost=98.00
+        )
+        self.assertTrue(low_batch["success"])
+
+        self.assertTrue(database.create_product(
+            name=dead_item, price=150.00, stock=5, category="Spices",
+            purchase_cost=90.00, gst_rate=5.0
+        )["success"])
+
+        # Checkout star_item (3 units) and low_item (2 units)
+        sid = f"rep-sess-{uid}"
+        self.assertTrue(database.reserve_stock_and_add_to_cart(sid, star_item, 3)["success"])
+        self.assertTrue(database.reserve_stock_and_add_to_cart(sid, low_item, 2)["success"])
+        chk = database.atomic_checkout(session_id=sid, payment_method="UPI")
+        self.assertTrue(chk["success"])
+
+        # Write off 1 unit of low_item -> shrinkage loss = 98.00
+        wo_res = database.write_off_product_batch(low_batch["batch"]["id"], qty=1, reason="Torn bag")
+        self.assertTrue(wo_res["success"])
+
+        # 3. Query Product-Wise Profit Analysis API
+        ppa_res = self.client.get("/api/admin/financial/product-profit?period=today&sort_by=gross_margin_pct&sort_dir=desc")
+        self.assertEqual(ppa_res.status_code, 200)
+        ppa = ppa_res.get_json()
+        self.assertTrue(ppa["success"])
+
+        products = ppa["products"]
+        star_row = next((p for p in products if p["item_name"] == star_item), None)
+        low_row = next((p for p in products if p["item_name"] == low_item), None)
+        dead_row = next((p for p in products if p["item_name"] == dead_item), None)
+
+        self.assertIsNotNone(star_row)
+        self.assertIsNotNone(low_row)
+        self.assertIsNotNone(dead_row)
+
+        # Verify exact paise equations per product
+        for row in (star_row, low_row):
+            self.assertEqual(row["gross_profit_paise"], row["net_revenue_paise"] - row["cogs_paise"])
+            self.assertEqual(row["net_product_profit_paise"], row["gross_profit_paise"] - row["shrinkage_loss_paise"])
+
+        self.assertGreater(star_row["gross_margin_pct"], 25.0)
+        self.assertIn(star_row["performance_tier"], ("STAR", "HIGH_MARGIN_NICHE"))
+        self.assertEqual(low_row["shrinkage_units"], 1)
+        self.assertEqual(low_row["shrinkage_loss_paise"], 9800)
+        self.assertEqual(low_row["performance_tier"], "LOW_MARGIN_WATCH")
+        self.assertEqual(dead_row["units_sold"], 0)
+        self.assertEqual(dead_row["performance_tier"], "NO_SALES")
+
+        # Verify category & search filter
+        snacks_ppa = self.client.get(f"/api/admin/financial/product-profit?category=Snacks&search={uid}").get_json()
+        self.assertEqual(len(snacks_ppa["products"]), 1)
+        self.assertEqual(snacks_ppa["products"][0]["item_name"], star_item)
+
+        # 4. Daily, Weekly & Monthly Financial Reports API
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        expected_month = datetime.now().strftime("%Y-%m")
+        iso_year, iso_week, _ = datetime.now().date().isocalendar()
+        expected_week = f"{iso_year}-W{iso_week:02d}"
+
+        for gran, expected_key in [("daily", today_str), ("weekly", expected_week), ("monthly", expected_month)]:
+            rep_res = self.client.get(f"/api/admin/financial/reports?granularity={gran}")
+            self.assertEqual(rep_res.status_code, 200)
+            rep = rep_res.get_json()
+            self.assertTrue(rep["success"])
+            self.assertEqual(rep["granularity"], gran)
+            self.assertGreaterEqual(len(rep["periods"]), 1)
+
+            bucket = next((p for p in rep["periods"] if p["period_key"] == expected_key), None)
+            self.assertIsNotNone(bucket, f"Expected period bucket {expected_key} for {gran} report")
+            self.assertEqual(bucket["gross_profit_paise"], bucket["net_revenue_paise"] - bucket["cogs_paise"])
+            self.assertEqual(
+                bucket["net_profit_paise"],
+                bucket["gross_profit_paise"] - bucket["operating_expenses_paise"] - bucket["shrinkage_loss_paise"],
+            )
+            self.assertIn("Cash", bucket["payment_breakdown"])
+            self.assertIn("UPI", bucket["payment_breakdown"])
+
+            # Totals must equal sum of returned periods
+            tot = rep["totals"]
+            self.assertEqual(tot["net_revenue_paise"], sum(p["net_revenue_paise"] for p in rep["periods"]))
+            self.assertEqual(tot["net_profit_paise"], sum(p["net_profit_paise"] for p in rep["periods"]))
+
 
 if __name__ == "__main__":
     unittest.main()

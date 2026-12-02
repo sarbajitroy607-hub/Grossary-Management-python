@@ -198,6 +198,12 @@
         <a href="#pnl-dashboard" class="nav-link" onclick="document.getElementById('pnl-dashboard').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">trending_up</span> Profit &amp; Loss (P&amp;L)
         </a>
+        <a href="#product-profit-analysis" class="nav-link" onclick="document.getElementById('product-profit-analysis').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">analytics</span> Product Profit Analysis
+        </a>
+        <a href="#periodic-financial-reports" class="nav-link" onclick="document.getElementById('periodic-financial-reports').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">date_range</span> Financial Reports (D/W/M)
+        </a>
       </nav>
     </div>
     <div>
@@ -836,6 +842,212 @@
               </tbody>
             </table>
           </div>
+        </div>
+      </section>
+
+      <!-- ═══ PRODUCT-WISE PROFIT ANALYSIS ═══ -->
+      <section class="table-card mb-lg" id="product-profit-analysis" style="margin-top:var(--space-lg);">
+        <div class="table-header" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="table-title">Product-Wise Profit &amp; Margin Analysis</div>
+              <span id="ppa-period-badge" class="badge" style="background:#e0f2fe;color:#0284c7;font-weight:700;font-size:10.5px;">All Time</span>
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              SKU-level unit economics · Net Revenue, FEFO COGS, Gross Margin %, Shrinkage Losses, Net Product Profit &amp; Dead Stock Watch
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="exportProductProfitCsv()">
+              <span class="material-icons">download</span> Export SKU Profit CSV
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadProductProfitAnalysis()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+          </div>
+        </div>
+
+        <!-- Filter & Sort Bar -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:12px var(--space-lg);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <select id="ppa-period" class="form-input form-select" onchange="loadProductProfitAnalysis()" style="width:auto;font-size:12px;">
+              <option value="all" selected>All Time</option>
+              <option value="today">Today</option>
+              <option value="7d">Last 7 Days</option>
+              <option value="30d">Last 30 Days</option>
+              <option value="this_month">This Month</option>
+            </select>
+            <select id="ppa-category" class="form-input form-select" onchange="loadProductProfitAnalysis()" style="width:auto;font-size:12px;">
+              <option value="">All Categories</option>
+            </select>
+            <input type="text" id="ppa-search" class="form-input" placeholder="Search SKU or product name…" oninput="loadProductProfitAnalysis()" style="width:220px;font-size:12px;"/>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;font-size:12px;">
+            <span style="color:var(--outline);font-weight:600;">Sort By:</span>
+            <select id="ppa-sort-by" class="form-input form-select" onchange="loadProductProfitAnalysis()" style="width:auto;font-size:12px;">
+              <option value="gross_profit">Gross Profit</option>
+              <option value="net_product_profit">Net Product Profit</option>
+              <option value="gross_margin_pct">Gross Margin %</option>
+              <option value="net_revenue">Net Revenue</option>
+              <option value="units_sold">Units Sold</option>
+              <option value="shrinkage_loss">Shrinkage Loss</option>
+            </select>
+            <select id="ppa-sort-dir" class="form-input form-select" onchange="loadProductProfitAnalysis()" style="width:auto;font-size:12px;">
+              <option value="desc">Highest First</option>
+              <option value="asc">Lowest First</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Product Profitability Summary Strip -->
+        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);letter-spacing:0.04em;">Top Profit Driver</div>
+            <div style="font-size:16px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="ppa-kpi-top-name">—</div>
+            <div style="font-size:11px;color:var(--primary);font-weight:700;margin-top:2px;" id="ppa-kpi-top-sub">No sales recorded yet</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0f9ff;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#0284c7;letter-spacing:0.04em;">Highest Margin SKU</div>
+            <div style="font-size:16px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="ppa-kpi-margin-name">—</div>
+            <div style="font-size:11px;color:#0284c7;font-weight:700;margin-top:2px;" id="ppa-kpi-margin-sub">0.0% gross margin</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#b45309;letter-spacing:0.04em;">Watchlist / Dead Stock</div>
+            <div style="font-size:16px;font-weight:800;color:#b45309;margin-top:4px;" id="ppa-kpi-watch-count">0 SKUs</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;" id="ppa-kpi-watch-sub">0 low-margin · 0 unsold</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">Net Product Profit</div>
+            <div style="font-size:16px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="ppa-kpi-net-profit">₹0.00</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;" id="ppa-kpi-net-sub">After shrinkage losses</div>
+          </div>
+        </div>
+
+        <!-- Product-Wise Profit Table -->
+        <div style="overflow-x:auto;max-height:420px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Product / SKU</th>
+                <th style="text-align:right;">Sold / Orders</th>
+                <th style="text-align:right;">Avg Price / Cost</th>
+                <th style="text-align:right;">Net Revenue</th>
+                <th style="text-align:right;">COGS</th>
+                <th style="text-align:right;">Gross Profit</th>
+                <th style="text-align:center;">Margin %</th>
+                <th style="text-align:right;">Shrinkage</th>
+                <th style="text-align:right;">Net Profit</th>
+                <th>Tier</th>
+              </tr>
+            </thead>
+            <tbody id="ppa-table-body">
+              <tr><td colspan="10" style="text-align:center;padding:32px;color:var(--outline);">Loading product-wise profit analysis…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══ DAILY, WEEKLY & MONTHLY FINANCIAL REPORTS ═══ -->
+      <section class="table-card mb-lg" id="periodic-financial-reports" style="margin-top:var(--space-lg);">
+        <div class="table-header" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="table-title">Daily, Weekly &amp; Monthly Financial Reports</div>
+              <span id="pfr-granularity-badge" class="badge" style="background:#ede9fe;color:#6d28d9;font-weight:700;font-size:10.5px;">DAILY REPORT</span>
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Chronological period comparisons · Revenue, GST Split, COGS, OPEX, Shrinkage, Payment Mix &amp; Period-over-Period Growth Δ%
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="exportPeriodicReportCsv()">
+              <span class="material-icons">download</span> Export Report CSV
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadPeriodicFinancialReport()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+          </div>
+        </div>
+
+        <!-- Granularity Tabs & Date Range -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:12px var(--space-lg);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;gap:6px;" id="pfr-granularity-tabs">
+            <button class="btn btn-primary btn-sm pfr-gran-btn" data-gran="daily" onclick="setReportGranularity('daily')">Daily Report</button>
+            <button class="btn btn-secondary btn-sm pfr-gran-btn" data-gran="weekly" onclick="setReportGranularity('weekly')">Weekly Report</button>
+            <button class="btn btn-secondary btn-sm pfr-gran-btn" data-gran="monthly" onclick="setReportGranularity('monthly')">Monthly Report</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;">
+            <span style="color:var(--outline);font-weight:600;">Window:</span>
+            <input type="date" id="pfr-start-date" class="form-input" style="width:auto;padding:5px 8px;font-size:12px;"/>
+            <span style="color:var(--outline);">to</span>
+            <input type="date" id="pfr-end-date" class="form-input" style="width:auto;padding:5px 8px;font-size:12px;"/>
+            <button class="btn btn-secondary btn-sm" onclick="loadPeriodicFinancialReport()">Filter</button>
+            <button class="btn btn-ghost btn-sm" onclick="clearPeriodicDateFilter()" style="font-size:11px;">Reset</button>
+          </div>
+        </div>
+
+        <!-- Periodic Summary Cards -->
+        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);">Periods Analyzed</div>
+            <div style="font-size:18px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="pfr-kpi-periods">0</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;" id="pfr-kpi-orders-sub">0 orders · 0 units</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#0284c7;">Avg Net Revenue / Period</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="pfr-kpi-avg-rev">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;" id="pfr-kpi-tot-rev-sub">Total Net: ₹0.00</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);">Avg Net Profit / Period</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="pfr-kpi-avg-profit">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--primary);font-weight:700;margin-top:2px;" id="pfr-kpi-tot-profit-sub">Total Net Profit: ₹0.00</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#6d28d9;">Best Performing Period</div>
+            <div style="font-size:15px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="pfr-kpi-best-label">—</div>
+            <div style="font-size:10.5px;color:#6d28d9;font-weight:700;margin-top:2px;" id="pfr-kpi-best-sub">Net Profit: ₹0.00</div>
+          </div>
+        </div>
+
+        <!-- Visual Periodic Bar Chart -->
+        <div style="padding:0 var(--space-lg) var(--space-md);">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;background:#fff;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span style="font-size:12px;font-weight:800;color:var(--on-surface);">Period Performance Comparison (Net Revenue vs. Net Profit)</span>
+              <div style="display:flex;gap:12px;font-size:10.5px;font-weight:600;">
+                <span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#0284c7;display:inline-block;"></span>Net Revenue</span>
+                <span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#15803d;display:inline-block;"></span>Net Profit</span>
+              </div>
+            </div>
+            <div id="pfr-chart" style="min-height:110px;display:flex;align-items:flex-end;gap:8px;overflow-x:auto;padding-top:6px;">
+              <div style="width:100%;text-align:center;color:var(--outline);font-size:11.5px;padding:24px 0;">Loading financial chart…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Period-by-Period Financial Table -->
+        <div style="overflow-x:auto;max-height:420px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Period</th>
+                <th style="text-align:right;">Orders / Units</th>
+                <th style="text-align:right;">Gross Sales</th>
+                <th style="text-align:right;">GST Tax</th>
+                <th style="text-align:right;">Net Revenue</th>
+                <th style="text-align:right;">COGS</th>
+                <th style="text-align:right;">Gross Profit</th>
+                <th style="text-align:right;">OPEX &amp; Loss</th>
+                <th style="text-align:right;">Net Profit</th>
+                <th>Payment Mix</th>
+                <th style="text-align:right;">Growth Δ</th>
+              </tr>
+            </thead>
+            <tbody id="pfr-table-body">
+              <tr><td colspan="11" style="text-align:center;padding:32px;color:var(--outline);">Loading financial report rows…</td></tr>
+            </tbody>
+          </table>
         </div>
       </section>
 
@@ -3328,6 +3540,291 @@
       URL.revokeObjectURL(url);
     }
 
+    /* ── Product-Wise Profit Analysis Controller ── */
+    let currentProductProfitData = null;
+
+    async function loadProductProfitAnalysis() {
+      const period = document.getElementById('ppa-period') ? document.getElementById('ppa-period').value : 'all';
+      const category = document.getElementById('ppa-category') ? document.getElementById('ppa-category').value : '';
+      const search = document.getElementById('ppa-search') ? document.getElementById('ppa-search').value.trim() : '';
+      const sortBy = document.getElementById('ppa-sort-by') ? document.getElementById('ppa-sort-by').value : 'gross_profit';
+      const sortDir = document.getElementById('ppa-sort-dir') ? document.getElementById('ppa-sort-dir').value : 'desc';
+
+      try {
+        const params = new URLSearchParams({ period, sort_by: sortBy, sort_dir: sortDir });
+        if (category) params.set('category', category);
+        if (search) params.set('search', search);
+
+        const res = await fetch(`/api/admin/financial/product-profit?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load product profit analysis');
+        currentProductProfitData = data;
+        renderProductProfitAnalysis(data);
+      } catch (err) {
+        console.error('Product profit analysis error:', err);
+      }
+    }
+
+    function renderProductProfitAnalysis(data) {
+      const s = data.summary || {};
+      const badge = document.getElementById('ppa-period-badge');
+      if (badge) badge.textContent = (data.period && data.period.label) || 'All Time';
+
+      const catSelect = document.getElementById('ppa-category');
+      if (catSelect && Array.isArray(data.categories)) {
+        const prev = catSelect.value;
+        catSelect.innerHTML = '<option value="">All Categories</option>' +
+          data.categories.map(c => `<option value="${supplierEscape(c)}">${supplierEscape(c)}</option>`).join('');
+        catSelect.value = prev;
+      }
+
+      const topP = s.top_profit_product;
+      document.getElementById('ppa-kpi-top-name').textContent = topP ? topP.display_name : '—';
+      document.getElementById('ppa-kpi-top-sub').textContent = topP
+        ? `${fmtInr(topP.gross_profit)} (${Number(topP.gross_margin_pct).toFixed(1)}% · ${topP.units_sold} sold)`
+        : 'No sales in period';
+
+      const topM = s.top_margin_product;
+      document.getElementById('ppa-kpi-margin-name').textContent = topM ? topM.display_name : '—';
+      document.getElementById('ppa-kpi-margin-sub').textContent = topM
+        ? `${Number(topM.gross_margin_pct).toFixed(1)}% margin · ${fmtInr(topM.profit_per_unit)}/unit`
+        : '0.0% gross margin';
+
+      const watchCount = (s.low_or_loss_margin_count || 0) + (s.unsold_count || 0);
+      document.getElementById('ppa-kpi-watch-count').textContent = `${watchCount} SKUs`;
+      document.getElementById('ppa-kpi-watch-sub').textContent = `${s.low_or_loss_margin_count || 0} low/loss · ${s.unsold_count || 0} zero-sales`;
+
+      document.getElementById('ppa-kpi-net-profit').textContent = fmtInr(s.total_net_product_profit);
+      document.getElementById('ppa-kpi-net-sub').textContent = `Shrinkage: ${fmtInr(s.total_shrinkage_loss)} · Gross Margin: ${Number(s.overall_gross_margin_pct || 0).toFixed(1)}%`;
+
+      const body = document.getElementById('ppa-table-body');
+      const items = data.products || [];
+      if (!body) return;
+      if (!items.length) {
+        body.innerHTML = '<tr><td colspan="10" style="text-align:center;padding:32px;color:var(--outline);">No matching products for the selected filters.</td></tr>';
+        return;
+      }
+
+      const tierConfig = {
+        STAR: { label: '★ STAR SKU', bg: '#dcfce7', color: '#15803d' },
+        HIGH_MARGIN_NICHE: { label: 'HIGH MARGIN', bg: '#e0f2fe', color: '#0369a1' },
+        VOLUME_DRIVER: { label: 'VOLUME DRIVER', bg: '#f1f5f9', color: '#334155' },
+        LOW_MARGIN_WATCH: { label: 'LOW MARGIN', bg: '#fef3c7', color: '#b45309' },
+        NO_SALES: { label: 'DEAD / NO SALES', bg: '#fee2e2', color: '#b91c1c' }
+      };
+
+      body.innerHTML = items.map(p => {
+        const t = tierConfig[p.performance_tier] || tierConfig.VOLUME_DRIVER;
+        const marginW = Math.max(0, Math.min(100, Number(p.gross_margin_pct || 0)));
+        const barColor = p.gross_margin_pct >= 20 ? '#16a34a' : (p.gross_margin_pct >= 10 ? '#0284c7' : '#d97706');
+        return `
+          <tr>
+            <td>
+              <strong>${supplierEscape(p.display_name)}</strong>
+              <div style="font-size:10.5px;color:var(--outline);">${supplierEscape(p.sku)} · ${supplierEscape(p.category)} · Stock: ${p.current_stock}</div>
+            </td>
+            <td style="text-align:right;">
+              <strong>${p.units_sold}</strong>
+              <div style="font-size:10px;color:var(--outline);">${p.orders_count} orders</div>
+            </td>
+            <td style="text-align:right;font-size:11.5px;">
+              <div>${fmtInr(p.avg_selling_price)}</div>
+              <div style="font-size:10px;color:var(--outline);">Cost: ${fmtInr(p.avg_unit_cost)}</div>
+            </td>
+            <td style="text-align:right;font-weight:600;">${fmtInr(p.net_revenue)}</td>
+            <td style="text-align:right;color:#b45309;">${fmtInr(p.cogs)}</td>
+            <td style="text-align:right;font-weight:700;color:${p.gross_profit >= 0 ? '#0284c7' : 'var(--error)'};">${fmtInr(p.gross_profit)}</td>
+            <td style="text-align:center;min-width:90px;">
+              <div style="font-weight:700;font-size:11.5px;">${Number(p.gross_margin_pct || 0).toFixed(1)}%</div>
+              <div style="height:4px;background:#e2e8f0;border-radius:4px;overflow:hidden;margin-top:3px;">
+                <div style="height:100%;width:${marginW}%;background:${barColor};"></div>
+              </div>
+            </td>
+            <td style="text-align:right;color:${p.shrinkage_loss > 0 ? 'var(--error)' : 'var(--outline)'};">${fmtInr(p.shrinkage_loss)}</td>
+            <td style="text-align:right;font-weight:800;color:${p.net_product_profit >= 0 ? 'var(--primary)' : 'var(--error)'};">${fmtInr(p.net_product_profit)}</td>
+            <td><span class="badge" style="background:${t.bg};color:${t.color};font-size:10px;font-weight:700;">${t.label}</span></td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function exportProductProfitCsv() {
+      const data = currentProductProfitData;
+      if (!data || !data.products) { showToast('No product analysis loaded.', 'error'); return; }
+      const headers = ['Product', 'SKU', 'Category', 'Units Sold', 'Orders', 'Avg Price', 'Avg Cost', 'Net Revenue', 'COGS', 'Gross Profit', 'Gross Margin %', 'Shrinkage Loss', 'Net Product Profit', 'Current Stock', 'Tier'];
+      const rows = data.products.map(p => [
+        p.display_name, p.sku, p.category, p.units_sold, p.orders_count,
+        p.avg_selling_price, p.avg_unit_cost, p.net_revenue, p.cogs,
+        p.gross_profit, p.gross_margin_pct, p.shrinkage_loss,
+        p.net_product_profit, p.current_stock, p.performance_tier
+      ]);
+      const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GroceryPro-Product-Profit-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    /* ── Daily, Weekly & Monthly Financial Reports Controller ── */
+    let currentPeriodicState = { granularity: 'daily', data: null };
+
+    function setReportGranularity(gran) {
+      currentPeriodicState.granularity = gran;
+      document.querySelectorAll('.pfr-gran-btn').forEach(btn => {
+        if (btn.dataset.gran === gran) {
+          btn.classList.remove('btn-secondary');
+          btn.classList.add('btn-primary');
+        } else {
+          btn.classList.remove('btn-primary');
+          btn.classList.add('btn-secondary');
+        }
+      });
+      loadPeriodicFinancialReport();
+    }
+
+    function clearPeriodicDateFilter() {
+      const s = document.getElementById('pfr-start-date');
+      const e = document.getElementById('pfr-end-date');
+      if (s) s.value = '';
+      if (e) e.value = '';
+      loadPeriodicFinancialReport();
+    }
+
+    async function loadPeriodicFinancialReport() {
+      const gran = currentPeriodicState.granularity || 'daily';
+      const sVal = document.getElementById('pfr-start-date') ? document.getElementById('pfr-start-date').value : '';
+      const eVal = document.getElementById('pfr-end-date') ? document.getElementById('pfr-end-date').value : '';
+
+      try {
+        const params = new URLSearchParams({ granularity: gran, limit: '60' });
+        if (sVal) params.set('start_date', sVal);
+        if (eVal) params.set('end_date', eVal);
+
+        const res = await fetch(`/api/admin/financial/reports?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load financial report');
+        currentPeriodicState.data = data;
+        renderPeriodicFinancialReport(data);
+      } catch (err) {
+        console.error('Periodic financial report error:', err);
+      }
+    }
+
+    function renderPeriodicFinancialReport(data) {
+      const t = data.totals || {};
+      const badge = document.getElementById('pfr-granularity-badge');
+      if (badge) badge.textContent = `${String(data.granularity || 'daily').toUpperCase()} REPORT`;
+
+      document.getElementById('pfr-kpi-periods').textContent = t.periods_count || 0;
+      document.getElementById('pfr-kpi-orders-sub').textContent = `${t.orders_count || 0} orders · ${t.units_sold || 0} units`;
+      document.getElementById('pfr-kpi-avg-rev').textContent = fmtInr(t.avg_period_revenue);
+      document.getElementById('pfr-kpi-tot-rev-sub').textContent = `Total Net: ${fmtInr(t.net_revenue)}`;
+      document.getElementById('pfr-kpi-avg-profit').textContent = fmtInr(t.avg_period_net_profit);
+      document.getElementById('pfr-kpi-tot-profit-sub').textContent = `Total Profit: ${fmtInr(t.net_profit)} (${Number(t.net_margin_pct || 0).toFixed(1)}%)`;
+
+      const best = t.best_period;
+      document.getElementById('pfr-kpi-best-label').textContent = best ? best.label : '—';
+      document.getElementById('pfr-kpi-best-sub').textContent = best
+        ? `Net Profit: ${fmtInr(best.net_profit)} · Rev: ${fmtInr(best.net_revenue)}`
+        : 'Net Profit: ₹0.00';
+
+      // Render multi-period bar chart
+      const chartEl = document.getElementById('pfr-chart');
+      const series = (data.chart_series || []).slice(-16);
+      if (chartEl) {
+        if (!series.length) {
+          chartEl.innerHTML = '<div style="width:100%;text-align:center;color:var(--outline);font-size:11.5px;padding:24px 0;">No financial data recorded for this granularity &amp; range.</div>';
+        } else {
+          const maxVal = Math.max(1, ...series.map(r => Math.max(Math.abs(r.net_revenue || 0), Math.abs(r.net_profit || 0))));
+          chartEl.innerHTML = series.map(r => {
+            const revH = Math.max(4, Math.round(((r.net_revenue || 0) / maxVal) * 78));
+            const netP = Number(r.net_profit || 0);
+            const profH = Math.max(4, Math.round((Math.abs(netP) / maxVal) * 78));
+            const profColor = netP >= 0 ? '#15803d' : '#dc2626';
+            return `
+              <div style="flex:1;min-width:44px;display:flex;flex-direction:column;align-items:center;gap:4px;" title="${r.label}: Net Rev ${fmtInr(r.net_revenue)}, Net Profit ${fmtInr(netP)}">
+                <div style="height:82px;display:flex;align-items:flex-end;gap:3px;">
+                  <div style="width:12px;height:${revH}px;background:#0284c7;border-radius:3px 3px 0 0;"></div>
+                  <div style="width:12px;height:${profH}px;background:${profColor};border-radius:3px 3px 0 0;"></div>
+                </div>
+                <div style="font-size:9.5px;color:var(--outline);font-family:monospace;white-space:nowrap;">${supplierEscape(r.period_key)}</div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      const body = document.getElementById('pfr-table-body');
+      const rows = data.periods || [];
+      if (!body) return;
+      if (!rows.length) {
+        body.innerHTML = '<tr><td colspan="11" style="text-align:center;padding:32px;color:var(--outline);">No periodic financial entries match the selected filters.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = rows.map(r => {
+        const opexTotal = Number(r.operating_expenses || 0) + Number(r.shrinkage_loss || 0);
+        const pb = r.payment_breakdown || {};
+        const growth = r.revenue_growth_pct;
+        const growthHtml = growth === null || growth === undefined
+          ? '<span style="color:var(--outline);">—</span>'
+          : `<span class="badge ${growth >= 0 ? 'badge-success' : 'badge-error'}" style="font-size:10px;">${growth >= 0 ? '▲' : '▼'} ${Math.abs(growth).toFixed(1)}%</span>`;
+
+        return `
+          <tr>
+            <td>
+              <strong>${supplierEscape(r.label)}</strong>
+              ${r.period_start !== r.period_end ? `<div style="font-size:10px;color:var(--outline);">${r.period_start} → ${r.period_end}</div>` : ''}
+            </td>
+            <td style="text-align:right;">
+              <strong>${r.orders_count}</strong>
+              <div style="font-size:10px;color:var(--outline);">${r.units_sold} units · AOV ${fmtInr(r.avg_order_value)}</div>
+            </td>
+            <td style="text-align:right;">${fmtInr(r.gross_sales)}</td>
+            <td style="text-align:right;color:var(--outline);">${fmtInr(r.tax_collected)}</td>
+            <td style="text-align:right;font-weight:700;">${fmtInr(r.net_revenue)}</td>
+            <td style="text-align:right;color:#b45309;">${fmtInr(r.cogs)}</td>
+            <td style="text-align:right;color:#0284c7;font-weight:700;">
+              ${fmtInr(r.gross_profit)}
+              <div style="font-size:10px;color:var(--outline);">${Number(r.gross_margin_pct || 0).toFixed(1)}%</div>
+            </td>
+            <td style="text-align:right;color:var(--error);">${fmtInr(opexTotal)}</td>
+            <td style="text-align:right;font-weight:800;color:${r.net_profit >= 0 ? 'var(--primary)' : 'var(--error)'};">
+              ${fmtInr(r.net_profit)}
+              <div style="font-size:10px;">${Number(r.net_margin_pct || 0).toFixed(1)}%</div>
+            </td>
+            <td style="font-size:10.5px;color:var(--outline);">
+              Cash: ${fmtInr(pb.Cash || 0)}<br/>UPI: ${fmtInr(pb.UPI || 0)} · Card: ${fmtInr(pb.Card || 0)}
+            </td>
+            <td style="text-align:right;">${growthHtml}</td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function exportPeriodicReportCsv() {
+      const data = currentPeriodicState.data;
+      if (!data || !data.periods) { showToast('No financial report data loaded.', 'error'); return; }
+      const headers = ['Period Key', 'Label', 'Start Date', 'End Date', 'Orders', 'Units Sold', 'Gross Sales', 'Tax Collected', 'Net Revenue', 'COGS', 'Gross Profit', 'Gross Margin %', 'OPEX', 'Shrinkage Loss', 'Net Profit', 'Net Margin %', 'Revenue Growth %'];
+      const rows = data.periods.map(r => [
+        r.period_key, r.label, r.period_start, r.period_end, r.orders_count, r.units_sold,
+        r.gross_sales, r.tax_collected, r.net_revenue, r.cogs, r.gross_profit, r.gross_margin_pct,
+        r.operating_expenses, r.shrinkage_loss, r.net_profit, r.net_margin_pct,
+        r.revenue_growth_pct === null ? '' : r.revenue_growth_pct
+      ]);
+      const csv = [headers, ...rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GroceryPro-${data.granularity}-Financial-Report-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
     /* ── Init ── */
     loadItems();
     loadDashboard();
@@ -3339,6 +3836,8 @@
     loadGstTaxReport();
     loadInvoices();
     loadPnlReport();
+    loadProductProfitAnalysis();
+    loadPeriodicFinancialReport();
   </script>
 
   <style>

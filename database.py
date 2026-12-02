@@ -3030,6 +3030,558 @@ def get_profit_and_loss_report(start_date=None, end_date=None, period=None):
         }
 
 
+def _extract_sale_financials(sale, prod_obj=None):
+    """
+    Extract exact Decimal revenue, tax, COGS, and unit quantity from a Sale row
+    with fallback to product cost basis for legacy records.
+    """
+    qty_int = int(sale.qty or 0)
+    s_total = to_decimal(sale.total)
+    s_taxable = to_decimal(sale.taxable_value)
+    s_cgst = to_decimal(sale.cgst_amount)
+    s_sgst = to_decimal(sale.sgst_amount)
+    s_igst = to_decimal(sale.igst_amount)
+    s_tax = s_cgst + s_sgst + s_igst
+
+    if s_taxable > Decimal("0.00"):
+        s_net_rev = s_taxable
+        s_gross = s_total if s_total >= s_net_rev else (s_net_rev + s_tax)
+    else:
+        s_net_rev = s_total
+        s_gross = s_total + s_tax
+
+    s_cogs = to_decimal(sale.cogs_total)
+    if s_cogs == Decimal("0.00"):
+        u_cost = to_decimal(sale.unit_cost)
+        if u_cost == Decimal("0.00") and prod_obj:
+            u_cost = to_decimal(prod_obj.purchase_cost)
+        s_cogs = (u_cost * Decimal(qty_int)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+    return {
+        "qty": qty_int,
+        "gross": s_gross,
+        "net_rev": s_net_rev,
+        "tax": s_tax,
+        "cgst": s_cgst,
+        "sgst": s_sgst,
+        "igst": s_igst,
+        "cogs": s_cogs,
+        "gross_profit": s_net_rev - s_cogs,
+    }
+
+
+def _calc_pct(num: Decimal, den: Decimal) -> float:
+    """Compute a 2-decimal percentage safely without ZeroDivisionError."""
+    if den <= Decimal("0.00"):
+        return 0.0
+    return float(((num / den) * Decimal(100)).quantize(TWOPLACES, rounding=ROUND_HALF_UP))
+
+
+def get_product_profit_analysis(
+    start_date=None,
+    end_date=None,
+    period=None,
+    category=None,
+    sort_by="gross_profit",
+    sort_dir="desc",
+    search=None,
+):
+    """
+    Generate detailed SKU/product-wise profitability analysis:
+    - Net revenue, COGS, gross profit, gross margin %, average selling price vs cost
+    - Product-level shrinkage/write-off losses & net product profit
+    - Revenue share %, profit contribution share %, current stock valuation, & performance tier
+    """
+    s_date, e_date, period_label = _resolve_pnl_date_range(start_date, end_date, period)
+    cat_filter = str(category or "").strip()
+    search_q = str(search or "").strip().lower()
+
+    with get_db() as db:
+        all_products = db.query(Product).all()
+        prod_map = {p.name: p for p in all_products}
+
+        sales_q = db.query(Sale)
+        if s_date:
+            sales_q = sales_q.filter(Sale.sold_at >= f"{s_date} 00:00:00")
+        if e_date:
+            sales_q = sales_q.filter(Sale.sold_at <= f"{e_date} 23:59:59")
+        sales = sales_q.all()
+
+        shrink_movs = db.query(InventoryMovement).filter(
+            InventoryMovement.movement_type.in_(["write_off", "recall"])
+        ).all()
+        if s_date or e_date:
+            shrink_movs = [
+                m for m in shrink_movs
+                if (not s_date or (m.created_at and m.created_at.strftime("%Y-%m-%d") >= s_date))
+                and (not e_date or (m.created_at and m.created_at.strftime("%Y-%m-%d") <= e_date))
+            ]
+
+        sku_data = {}
+        # Initialize with active catalog products so dead/unsold stock is also visible
+        for p in all_products:
+            if p.is_active != 1:
+                continue
+            sku_data[p.name] = {
+                "item_name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": p.sku or f"GP-{p.id:05d}",
+                "category": p.category or "General",
+                "current_price": to_decimal(p.price),
+                "current_cost": to_decimal(p.purchase_cost),
+                "current_stock": int(p.stock or 0),
+                "units_sold": 0,
+                "orders_set": set(),
+                "gross_sales": Decimal("0.00"),
+                "tax_collected": Decimal("0.00"),
+                "net_revenue": Decimal("0.00"),
+                "cogs": Decimal("0.00"),
+                "shrinkage_units": 0,
+                "shrinkage_loss": Decimal("0.00"),
+            }
+
+        for s in sales:
+            prod_obj = prod_map.get(s.item_name)
+            if s.item_name not in sku_data:
+                sku_data[s.item_name] = {
+                    "item_name": s.item_name,
+                    "display_name": s.item_name.capitalize(),
+                    "sku": prod_obj.sku if prod_obj and prod_obj.sku else "ARCHIVED",
+                    "category": (prod_obj.category if prod_obj and prod_obj.category else "General"),
+                    "current_price": to_decimal(prod_obj.price if prod_obj else s.unit_price),
+                    "current_cost": to_decimal(prod_obj.purchase_cost if prod_obj else s.unit_cost),
+                    "current_stock": int(prod_obj.stock or 0) if prod_obj else 0,
+                    "units_sold": 0,
+                    "orders_set": set(),
+                    "gross_sales": Decimal("0.00"),
+                    "tax_collected": Decimal("0.00"),
+                    "net_revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "shrinkage_units": 0,
+                    "shrinkage_loss": Decimal("0.00"),
+                }
+
+            fin = _extract_sale_financials(s, prod_obj)
+            entry = sku_data[s.item_name]
+            entry["units_sold"] += fin["qty"]
+            entry["orders_set"].add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
+            entry["gross_sales"] += fin["gross"]
+            entry["tax_collected"] += fin["tax"]
+            entry["net_revenue"] += fin["net_rev"]
+            entry["cogs"] += fin["cogs"]
+
+        for m in shrink_movs:
+            prod_obj = prod_map.get(m.product_name)
+            if m.product_name not in sku_data:
+                continue
+            lost_qty = abs(int(m.quantity_delta or 0))
+            u_cost = to_decimal(m.unit_cost)
+            if u_cost == Decimal("0.00") and prod_obj:
+                u_cost = to_decimal(prod_obj.purchase_cost)
+            loss_amt = (u_cost * Decimal(lost_qty)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            sku_data[m.product_name]["shrinkage_units"] += lost_qty
+            sku_data[m.product_name]["shrinkage_loss"] += loss_amt
+
+        total_net_rev = Decimal("0.00")
+        total_cogs = Decimal("0.00")
+        total_gross_profit = Decimal("0.00")
+        total_shrinkage = Decimal("0.00")
+        total_net_prod_profit = Decimal("0.00")
+
+        filtered_entries = []
+        for entry in sku_data.values():
+            if cat_filter and entry["category"] != cat_filter:
+                continue
+            if search_q and (
+                search_q not in entry["item_name"].lower()
+                and search_q not in entry["sku"].lower()
+                and search_q not in entry["category"].lower()
+            ):
+                continue
+            filtered_entries.append(entry)
+
+            gp = entry["net_revenue"] - entry["cogs"]
+            net_p = gp - entry["shrinkage_loss"]
+            total_net_rev += entry["net_revenue"]
+            total_cogs += entry["cogs"]
+            total_gross_profit += gp
+            total_shrinkage += entry["shrinkage_loss"]
+            total_net_prod_profit += net_p
+
+        products_out = []
+        sold_units_list = [e["units_sold"] for e in filtered_entries if e["units_sold"] > 0]
+        avg_volume = (sum(sold_units_list) / len(sold_units_list)) if sold_units_list else 0
+
+        profitable_count = 0
+        low_or_loss_count = 0
+        unsold_count = 0
+
+        for entry in filtered_entries:
+            u_sold = entry["units_sold"]
+            net_rev = entry["net_revenue"]
+            cogs = entry["cogs"]
+            gp = net_rev - cogs
+            shrink = entry["shrinkage_loss"]
+            net_p = gp - shrink
+
+            gross_margin_pct = _calc_pct(gp, net_rev)
+            net_margin_pct = _calc_pct(net_p, net_rev)
+
+            avg_sell = (net_rev / Decimal(u_sold)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if u_sold > 0 else entry["current_price"]
+            avg_cost = (cogs / Decimal(u_sold)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if u_sold > 0 else entry["current_cost"]
+            profit_per_unit = (gp / Decimal(u_sold)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if u_sold > 0 else (entry["current_price"] - entry["current_cost"])
+
+            stock_cost_val = (entry["current_cost"] * Decimal(entry["current_stock"])).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            stock_retail_val = (entry["current_price"] * Decimal(entry["current_stock"])).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+            if u_sold == 0:
+                tier = "NO_SALES"
+                unsold_count += 1
+            elif net_p <= Decimal("0.00") or gross_margin_pct < 10.0:
+                tier = "LOW_MARGIN_WATCH"
+                low_or_loss_count += 1
+            elif u_sold >= avg_volume and gross_margin_pct >= 20.0:
+                tier = "STAR"
+                profitable_count += 1
+            elif gross_margin_pct >= 25.0:
+                tier = "HIGH_MARGIN_NICHE"
+                profitable_count += 1
+            else:
+                tier = "VOLUME_DRIVER"
+                profitable_count += 1
+
+            products_out.append({
+                "item_name": entry["item_name"],
+                "display_name": entry["display_name"],
+                "sku": entry["sku"],
+                "category": entry["category"],
+                "units_sold": u_sold,
+                "orders_count": len(entry["orders_set"]),
+                "avg_selling_price": float(avg_sell),
+                "avg_unit_cost": float(avg_cost),
+                "profit_per_unit": float(profit_per_unit),
+                "gross_sales": float(entry["gross_sales"]),
+                "tax_collected": float(entry["tax_collected"]),
+                "net_revenue": float(net_rev),
+                "net_revenue_paise": to_paise(net_rev),
+                "cogs": float(cogs),
+                "cogs_paise": to_paise(cogs),
+                "gross_profit": float(gp),
+                "gross_profit_paise": to_paise(gp),
+                "gross_margin_pct": gross_margin_pct,
+                "shrinkage_units": entry["shrinkage_units"],
+                "shrinkage_loss": float(shrink),
+                "shrinkage_loss_paise": to_paise(shrink),
+                "net_product_profit": float(net_p),
+                "net_product_profit_paise": to_paise(net_p),
+                "net_margin_pct": net_margin_pct,
+                "revenue_share_pct": _calc_pct(net_rev, total_net_rev),
+                "profit_share_pct": _calc_pct(gp, total_gross_profit) if total_gross_profit > Decimal("0.00") else 0.0,
+                "current_stock": entry["current_stock"],
+                "stock_cost_value": float(stock_cost_val),
+                "stock_retail_value": float(stock_retail_val),
+                "potential_stock_profit": float(stock_retail_val - stock_cost_val),
+                "performance_tier": tier,
+            })
+
+        valid_sorts = {
+            "gross_profit", "net_product_profit", "gross_margin_pct", "margin_pct",
+            "net_revenue", "revenue", "units_sold", "cogs", "shrinkage_loss", "display_name"
+        }
+        sort_key = sort_by if sort_by in valid_sorts else "gross_profit"
+        if sort_key == "margin_pct":
+            sort_key = "gross_margin_pct"
+        elif sort_key == "revenue":
+            sort_key = "net_revenue"
+
+        reverse_sort = str(sort_dir or "desc").lower() != "asc"
+        products_out.sort(key=lambda r: r[sort_key], reverse=reverse_sort)
+
+        sold_items = [p for p in products_out if p["units_sold"] > 0]
+        top_profit_item = max(sold_items, key=lambda x: x["gross_profit"], default=None)
+        top_margin_item = max(sold_items, key=lambda x: x["gross_margin_pct"], default=None)
+        highest_shrink_item = max(products_out, key=lambda x: x["shrinkage_loss"], default=None)
+        if highest_shrink_item and highest_shrink_item["shrinkage_loss"] <= 0:
+            highest_shrink_item = None
+
+        categories = sorted({p["category"] for p in sku_data.values()})
+
+        return {
+            "success": True,
+            "period": {
+                "label": period_label,
+                "start_date": s_date or "All time",
+                "end_date": e_date or "Present",
+                "preset": period or "custom",
+            },
+            "summary": {
+                "total_products_analyzed": len(products_out),
+                "products_with_sales": len(sold_items),
+                "profitable_count": profitable_count,
+                "low_or_loss_margin_count": low_or_loss_count,
+                "unsold_count": unsold_count,
+                "total_net_revenue": float(total_net_rev),
+                "total_net_revenue_paise": to_paise(total_net_rev),
+                "total_cogs": float(total_cogs),
+                "total_cogs_paise": to_paise(total_cogs),
+                "total_gross_profit": float(total_gross_profit),
+                "total_gross_profit_paise": to_paise(total_gross_profit),
+                "total_shrinkage_loss": float(total_shrinkage),
+                "total_shrinkage_loss_paise": to_paise(total_shrinkage),
+                "total_net_product_profit": float(total_net_prod_profit),
+                "total_net_product_profit_paise": to_paise(total_net_prod_profit),
+                "overall_gross_margin_pct": _calc_pct(total_gross_profit, total_net_rev),
+                "top_profit_product": top_profit_item,
+                "top_margin_product": top_margin_item,
+                "highest_shrinkage_product": highest_shrink_item,
+            },
+            "categories": categories,
+            "products": products_out,
+        }
+
+
+def _period_bucket_for_date(date_str: str, granularity: str):
+    """Map a YYYY-MM-DD date string to (bucket_key, label, start_date, end_date)."""
+    try:
+        d_obj = datetime.strptime(date_str[:10], "%Y-%m-%d").date()
+    except Exception:
+        d_obj = date.today()
+
+    g = str(granularity or "daily").strip().lower()
+    if g == "weekly":
+        iso_year, iso_week, _ = d_obj.isocalendar()
+        week_start = d_obj - timedelta(days=d_obj.weekday())
+        week_end = week_start + timedelta(days=6)
+        key = f"{iso_year}-W{iso_week:02d}"
+        label = f"{key} ({week_start.strftime('%d %b')}–{week_end.strftime('%d %b')})"
+        return key, label, week_start.strftime("%Y-%m-%d"), week_end.strftime("%Y-%m-%d")
+    if g == "monthly":
+        key = d_obj.strftime("%Y-%m")
+        label = d_obj.strftime("%b %Y")
+        next_month = (d_obj.replace(day=28) + timedelta(days=4)).replace(day=1)
+        month_end = next_month - timedelta(days=1)
+        return key, label, d_obj.replace(day=1).strftime("%Y-%m-%d"), month_end.strftime("%Y-%m-%d")
+
+    key = d_obj.strftime("%Y-%m-%d")
+    return key, key, key, key
+
+
+def get_periodic_financial_reports(granularity="daily", start_date=None, end_date=None, limit=60):
+    """
+    Generate chronological Daily, Weekly, or Monthly Financial Reports:
+    - Exact Decimal & integer paise accounting per period bucket
+    - Revenue, Tax Split (CGST/SGST/IGST), COGS, Gross Profit & Margin %
+    - Operating Expenses (OPEX), Shrinkage Losses, Net Profit & Margin %
+    - Payment tender distribution (Cash / UPI / Card), Average Order Value, and Period-over-Period Growth %
+    """
+    g = str(granularity or "daily").strip().lower()
+    if g not in ("daily", "weekly", "monthly"):
+        g = "daily"
+
+    s_clean = str(start_date).strip() if start_date else None
+    e_clean = str(end_date).strip() if end_date else None
+    max_rows = min(max(int(limit or 60), 1), 365)
+
+    with get_db() as db:
+        prod_map = {p.name: p for p in db.query(Product).all()}
+
+        sales_q = db.query(Sale)
+        if s_clean:
+            sales_q = sales_q.filter(Sale.sold_at >= f"{s_clean} 00:00:00")
+        if e_clean:
+            sales_q = sales_q.filter(Sale.sold_at <= f"{e_clean} 23:59:59")
+        sales = sales_q.order_by(Sale.sold_at.asc()).all()
+
+        exp_q = db.query(OperatingExpense)
+        if s_clean:
+            exp_q = exp_q.filter(OperatingExpense.expense_date >= s_clean)
+        if e_clean:
+            exp_q = exp_q.filter(OperatingExpense.expense_date <= e_clean)
+        expenses = exp_q.all()
+
+        shrink_movs = db.query(InventoryMovement).filter(
+            InventoryMovement.movement_type.in_(["write_off", "recall"])
+        ).all()
+        if s_clean or e_clean:
+            shrink_movs = [
+                m for m in shrink_movs
+                if (not s_clean or (m.created_at and m.created_at.strftime("%Y-%m-%d") >= s_clean))
+                and (not e_clean or (m.created_at and m.created_at.strftime("%Y-%m-%d") <= e_clean))
+            ]
+
+        buckets = {}
+
+        def _ensure_bucket(date_str):
+            b_key, b_label, b_start, b_end = _period_bucket_for_date(date_str, g)
+            if b_key not in buckets:
+                buckets[b_key] = {
+                    "period_key": b_key,
+                    "label": b_label,
+                    "period_start": b_start,
+                    "period_end": b_end,
+                    "orders_set": set(),
+                    "units_sold": 0,
+                    "gross_sales": Decimal("0.00"),
+                    "tax_collected": Decimal("0.00"),
+                    "cgst": Decimal("0.00"),
+                    "sgst": Decimal("0.00"),
+                    "igst": Decimal("0.00"),
+                    "net_revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "operating_expenses": Decimal("0.00"),
+                    "shrinkage_loss": Decimal("0.00"),
+                    "payments": {"Cash": Decimal("0.00"), "UPI": Decimal("0.00"), "Card": Decimal("0.00")},
+                }
+            return buckets[b_key]
+
+        for s in sales:
+            d_str = (s.sold_at or "")[:10] or date.today().strftime("%Y-%m-%d")
+            b = _ensure_bucket(d_str)
+            fin = _extract_sale_financials(s, prod_map.get(s.item_name))
+            b["orders_set"].add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
+            b["units_sold"] += fin["qty"]
+            b["gross_sales"] += fin["gross"]
+            b["tax_collected"] += fin["tax"]
+            b["cgst"] += fin["cgst"]
+            b["sgst"] += fin["sgst"]
+            b["igst"] += fin["igst"]
+            b["net_revenue"] += fin["net_rev"]
+            b["cogs"] += fin["cogs"]
+            pm = s.payment_method or "Cash"
+            b["payments"][pm] = b["payments"].get(pm, Decimal("0.00")) + fin["gross"]
+
+        for exp in expenses:
+            b = _ensure_bucket(exp.expense_date or date.today().strftime("%Y-%m-%d"))
+            b["operating_expenses"] += to_decimal(exp.amount)
+
+        for m in shrink_movs:
+            m_day = m.created_at.strftime("%Y-%m-%d") if m.created_at else date.today().strftime("%Y-%m-%d")
+            b = _ensure_bucket(m_day)
+            lost_qty = abs(int(m.quantity_delta or 0))
+            u_cost = to_decimal(m.unit_cost)
+            if u_cost == Decimal("0.00") and prod_map.get(m.product_name):
+                u_cost = to_decimal(prod_map[m.product_name].purchase_cost)
+            b["shrinkage_loss"] += (u_cost * Decimal(lost_qty)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+        sorted_keys = sorted(buckets.keys())[-max_rows:]
+        periods_chron = []
+
+        prev_rev = None
+        prev_net_profit = None
+        for k in sorted_keys:
+            b = buckets[k]
+            orders_count = len(b["orders_set"])
+            net_rev = b["net_revenue"]
+            cogs = b["cogs"]
+            gp = net_rev - cogs
+            opex = b["operating_expenses"]
+            shrink = b["shrinkage_loss"]
+            net_profit = gp - opex - shrink
+            aov = (net_rev / Decimal(orders_count)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if orders_count > 0 else Decimal("0.00")
+
+            rev_growth_pct = None
+            if prev_rev is not None and prev_rev > Decimal("0.00"):
+                rev_growth_pct = _calc_pct(net_rev - prev_rev, prev_rev)
+
+            net_profit_growth_pct = None
+            if prev_net_profit is not None and prev_net_profit != Decimal("0.00"):
+                denom = abs(prev_net_profit)
+                net_profit_growth_pct = float((((net_profit - prev_net_profit) / denom) * Decimal(100)).quantize(TWOPLACES, rounding=ROUND_HALF_UP))
+
+            periods_chron.append({
+                "period_key": b["period_key"],
+                "label": b["label"],
+                "period_start": b["period_start"],
+                "period_end": b["period_end"],
+                "orders_count": orders_count,
+                "units_sold": b["units_sold"],
+                "gross_sales": float(b["gross_sales"]),
+                "gross_sales_paise": to_paise(b["gross_sales"]),
+                "tax_collected": float(b["tax_collected"]),
+                "tax_collected_paise": to_paise(b["tax_collected"]),
+                "cgst": float(b["cgst"]),
+                "sgst": float(b["sgst"]),
+                "igst": float(b["igst"]),
+                "net_revenue": float(net_rev),
+                "net_revenue_paise": to_paise(net_rev),
+                "cogs": float(cogs),
+                "cogs_paise": to_paise(cogs),
+                "gross_profit": float(gp),
+                "gross_profit_paise": to_paise(gp),
+                "gross_margin_pct": _calc_pct(gp, net_rev),
+                "operating_expenses": float(opex),
+                "operating_expenses_paise": to_paise(opex),
+                "shrinkage_loss": float(shrink),
+                "shrinkage_loss_paise": to_paise(shrink),
+                "net_profit": float(net_profit),
+                "net_profit_paise": to_paise(net_profit),
+                "net_margin_pct": _calc_pct(net_profit, net_rev),
+                "avg_order_value": float(aov),
+                "payment_breakdown": {pm_k: float(pm_v) for pm_k, pm_v in b["payments"].items()},
+                "revenue_growth_pct": rev_growth_pct,
+                "net_profit_growth_pct": net_profit_growth_pct,
+            })
+            prev_rev = net_rev
+            prev_net_profit = net_profit
+
+        tot_gross_sales = sum((to_decimal(r["gross_sales"]) for r in periods_chron), Decimal("0.00"))
+        tot_tax = sum((to_decimal(r["tax_collected"]) for r in periods_chron), Decimal("0.00"))
+        tot_net_rev = sum((to_decimal(r["net_revenue"]) for r in periods_chron), Decimal("0.00"))
+        tot_cogs = sum((to_decimal(r["cogs"]) for r in periods_chron), Decimal("0.00"))
+        tot_gp = tot_net_rev - tot_cogs
+        tot_opex = sum((to_decimal(r["operating_expenses"]) for r in periods_chron), Decimal("0.00"))
+        tot_shrink = sum((to_decimal(r["shrinkage_loss"]) for r in periods_chron), Decimal("0.00"))
+        tot_net_profit = tot_gp - tot_opex - tot_shrink
+        tot_orders = sum(r["orders_count"] for r in periods_chron)
+        tot_units = sum(r["units_sold"] for r in periods_chron)
+
+        n_periods = len(periods_chron)
+        avg_rev = (tot_net_rev / Decimal(n_periods)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if n_periods > 0 else Decimal("0.00")
+        avg_profit = (tot_net_profit / Decimal(n_periods)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if n_periods > 0 else Decimal("0.00")
+
+        best_period = max(periods_chron, key=lambda r: r["net_profit"], default=None)
+        worst_period = min(periods_chron, key=lambda r: r["net_profit"], default=None)
+
+        return {
+            "success": True,
+            "granularity": g,
+            "filter": {
+                "start_date": s_clean or "All time",
+                "end_date": e_clean or "Present",
+                "periods_count": n_periods,
+            },
+            "totals": {
+                "periods_count": n_periods,
+                "orders_count": tot_orders,
+                "units_sold": tot_units,
+                "gross_sales": float(tot_gross_sales),
+                "gross_sales_paise": to_paise(tot_gross_sales),
+                "tax_collected": float(tot_tax),
+                "tax_collected_paise": to_paise(tot_tax),
+                "net_revenue": float(tot_net_rev),
+                "net_revenue_paise": to_paise(tot_net_rev),
+                "cogs": float(tot_cogs),
+                "cogs_paise": to_paise(tot_cogs),
+                "gross_profit": float(tot_gp),
+                "gross_profit_paise": to_paise(tot_gp),
+                "gross_margin_pct": _calc_pct(tot_gp, tot_net_rev),
+                "operating_expenses": float(tot_opex),
+                "operating_expenses_paise": to_paise(tot_opex),
+                "shrinkage_loss": float(tot_shrink),
+                "shrinkage_loss_paise": to_paise(tot_shrink),
+                "net_profit": float(tot_net_profit),
+                "net_profit_paise": to_paise(tot_net_profit),
+                "net_margin_pct": _calc_pct(tot_net_profit, tot_net_rev),
+                "avg_period_revenue": float(avg_rev),
+                "avg_period_net_profit": float(avg_profit),
+                "best_period": best_period,
+                "worst_period": worst_period,
+            },
+            "periods": list(reversed(periods_chron)),
+            "chart_series": periods_chron,
+        }
+
+
 def get_suppliers():
     with get_db() as db:
         return [s.to_dict() for s in db.query(Supplier).order_by(Supplier.name.asc()).all()]

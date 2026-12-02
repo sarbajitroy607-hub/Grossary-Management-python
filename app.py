@@ -79,7 +79,8 @@ from database import (
     adjust_product_batch, recall_product_batch, write_off_product_batch,
     get_gst_config, update_gst_config, get_invoices, get_invoice_by_id_or_number, get_gst_tax_report,
     get_migration_status, get_migration_history, run_migrations,
-    get_profit_and_loss_report, add_operating_expense, get_operating_expenses, delete_operating_expense
+    get_profit_and_loss_report, add_operating_expense, get_operating_expenses, delete_operating_expense,
+    get_product_profit_analysis, get_periodic_financial_reports
 )
 
 app = Flask(
@@ -1000,6 +1001,35 @@ def api_admin_expense_delete(expense_id):
     res = delete_operating_expense(expense_id)
     status_code = 200 if res.get("success") else 404
     return jsonify(res), status_code
+
+
+@app.route("/api/admin/financial/product-profit", methods=["GET"])
+@admin_required
+def api_admin_product_profit_analysis():
+    """Return granular product-wise profit, margin, shrinkage, and stock valuation analysis."""
+    report = get_product_profit_analysis(
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+        period=request.args.get("period"),
+        category=request.args.get("category"),
+        sort_by=request.args.get("sort_by", "gross_profit"),
+        sort_dir=request.args.get("sort_dir", "desc"),
+        search=request.args.get("search"),
+    )
+    return jsonify(report)
+
+
+@app.route("/api/admin/financial/reports", methods=["GET"])
+@admin_required
+def api_admin_periodic_financial_reports():
+    """Return chronological daily, weekly, or monthly financial reports with P&L and growth metrics."""
+    report = get_periodic_financial_reports(
+        granularity=request.args.get("granularity", "daily"),
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+        limit=request.args.get("limit", 60),
+    )
+    return jsonify(report)
 
 
 # ── Customer Auth API ────────────────────────────────────────────────
