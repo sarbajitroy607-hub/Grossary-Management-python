@@ -1,0 +1,200 @@
+Subject: Tax Invoice INV-202612-0321 =?utf-8?b?4oCU?= GroceryPro
+From: GroceryPro Enterprise <billing@grocerypro.in>
+To: cartuser_20261202173053400983@store.io
+Message-ID: <INV-202612-0321.0c3690d0@grocerypro.local>
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary="===============8926848457608857072=="
+
+--===============8926848457608857072==
+Content-Type: multipart/alternative;
+ boundary="===============8659555008688651548=="
+
+--===============8659555008688651548==
+Content-Type: text/plain; charset="utf-8"
+Content-Transfer-Encoding: 8bit
+
+Thank you for shopping with GroceryPro.
+Invoice Number: INV-202612-0321
+Date: 2026-12-02 12:00:53
+Payment Method: Cash
+Taxable Value: ₹152.38
+Total GST: ₹7.62
+Grand Total: ₹160.00
+
+--===============8659555008688651548==
+Content-Type: text/html; charset="utf-8"
+Content-Transfer-Encoding: quoted-printable
+MIME-Version: 1.0
+
+<!DOCTYPE html>
+<html>
+<head><meta charset=3D"utf-8"><title>Tax Invoice INV-202612-0321</title></hea=
+d>
+<body style=3D"font-family:Arial,Helvetica,sans-serif;background:#f4f7f5;marg=
+in:0;padding:24px;color:#111827;">
+  <div style=3D"max-width:680px;margin:0 auto;background:#ffffff;border-radiu=
+s:12px;overflow:hidden;border:1px solid #e5e7eb;">
+    <div style=3D"background:#064e3b;color:#ffffff;padding:22px 26px;">
+      <div style=3D"font-size:20px;font-weight:700;">GroceryPro Enterprise Pv=
+t Ltd</div>
+      <div style=3D"font-size:12px;opacity:0.9;margin-top:4px;">GSTIN: 29AABC=
+U9603R1ZM &bull; 104 MG Road, Brigade Junction, Bengaluru</div>
+    </div>
+    <div style=3D"padding:24px 26px;">
+      <div style=3D"display:flex;justify-content:space-between;flex-wrap:wrap=
+;gap:12px;margin-bottom:18px;border-bottom:1px solid #e5e7eb;padding-bottom:1=
+4px;">
+        <div>
+          <div style=3D"font-size:11px;text-transform:uppercase;color:#6b7280=
+;font-weight:700;">Billed To</div>
+          <div style=3D"font-size:15px;font-weight:700;margin-top:2px;">Cart =
+Customer</div>
+         =20
+          <div style=3D"font-size:12px;color:#4b5563;">Place of Supply: 29 - =
+Karnataka</div>
+        </div>
+        <div style=3D"text-align:right;">
+          <div style=3D"font-size:11px;text-transform:uppercase;color:#6b7280=
+;font-weight:700;">Tax Invoice</div>
+          <div style=3D"font-size:16px;font-weight:700;color:#065f46;">INV-20=
+2612-0321</div>
+          <div style=3D"font-size:12px;color:#4b5563;">Date: 2026-12-02 12:00=
+:53 &bull; Paid via Cash</div>
+        </div>
+      </div>
+      <table style=3D"width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+          <tr style=3D"background:#f9fafb;color:#374151;text-align:left;">
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;">#</th>
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;">Item</=
+th>
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;">HSN</t=
+h>
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;text-ali=
+gn:right;">Qty</th>
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;text-ali=
+gn:right;">Rate</th>
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;text-ali=
+gn:right;">Taxable (GST)</th>
+            <th style=3D"padding:8px;border-bottom:2px solid #d1d5db;text-ali=
+gn:right;">Total</th>
+          </tr>
+        </thead>
+        <tbody><tr><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;'=
+>1</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;font-weight:6=
+00;'>Rice</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;'>1006=
+</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;text-align:righ=
+t;'>2</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;text-align=
+:right;'>=E2=82=B950.00</td><td style=3D'padding:8px;border-bottom:1px solid =
+#e5e7eb;text-align:right;'>=E2=82=B995.24 (5%)</td><td style=3D'padding:8px;b=
+order-bottom:1px solid #e5e7eb;text-align:right;font-weight:600;'>=E2=82=B910=
+0.00</td></tr><tr><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;'>=
+2</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;font-weight:60=
+0;'>Flour</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;'>1006=
+</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;text-align:righ=
+t;'>2</td><td style=3D'padding:8px;border-bottom:1px solid #e5e7eb;text-align=
+:right;'>=E2=82=B930.00</td><td style=3D'padding:8px;border-bottom:1px solid =
+#e5e7eb;text-align:right;'>=E2=82=B957.14 (5%)</td><td style=3D'padding:8px;b=
+order-bottom:1px solid #e5e7eb;text-align:right;font-weight:600;'>=E2=82=B960=
+.00</td></tr></tbody>
+      </table>
+      <div style=3D"margin-top:18px;background:#ecfdf5;border:1px solid #a7f3=
+d0;border-radius:8px;padding:14px 18px;">
+        <div style=3D"font-size:13px;color:#374151;">Taxable Value: <strong>=
+=E2=82=B9152.38</strong> &nbsp;|&nbsp; Total GST: <strong>=E2=82=B97.62</stro=
+ng></div>
+        <div style=3D"font-size:18px;font-weight:700;color:#065f46;margin-top=
+:6px;">Grand Total Paid: =E2=82=B9160.00</div>
+      </div>
+      <p style=3D"font-size:12px;color:#6b7280;margin-top:18px;">Thank you fo=
+r shopping with GroceryPro Enterprise Pvt Ltd. Your itemized Tax Invoice is a=
+lso attached to this email.</p>
+    </div>
+  </div>
+</body>
+</html>
+
+--===============8659555008688651548==--
+
+--===============8926848457608857072==
+Content-Type: text/html
+Content-Transfer-Encoding: base64
+Content-Disposition: attachment; filename="INV-202612-0321_Tax_Invoice.html"
+MIME-Version: 1.0
+
+PCFET0NUWVBFIGh0bWw+CjxodG1sPgo8aGVhZD48bWV0YSBjaGFyc2V0PSJ1dGYtOCI+PHRpdGxl
+PlRheCBJbnZvaWNlIElOVi0yMDI2MTItMDMyMTwvdGl0bGU+PC9oZWFkPgo8Ym9keSBzdHlsZT0i
+Zm9udC1mYW1pbHk6QXJpYWwsSGVsdmV0aWNhLHNhbnMtc2VyaWY7YmFja2dyb3VuZDojZjRmN2Y1
+O21hcmdpbjowO3BhZGRpbmc6MjRweDtjb2xvcjojMTExODI3OyI+CiAgPGRpdiBzdHlsZT0ibWF4
+LXdpZHRoOjY4MHB4O21hcmdpbjowIGF1dG87YmFja2dyb3VuZDojZmZmZmZmO2JvcmRlci1yYWRp
+dXM6MTJweDtvdmVyZmxvdzpoaWRkZW47Ym9yZGVyOjFweCBzb2xpZCAjZTVlN2ViOyI+CiAgICA8
+ZGl2IHN0eWxlPSJiYWNrZ3JvdW5kOiMwNjRlM2I7Y29sb3I6I2ZmZmZmZjtwYWRkaW5nOjIycHgg
+MjZweDsiPgogICAgICA8ZGl2IHN0eWxlPSJmb250LXNpemU6MjBweDtmb250LXdlaWdodDo3MDA7
+Ij5Hcm9jZXJ5UHJvIEVudGVycHJpc2UgUHZ0IEx0ZDwvZGl2PgogICAgICA8ZGl2IHN0eWxlPSJm
+b250LXNpemU6MTJweDtvcGFjaXR5OjAuOTttYXJnaW4tdG9wOjRweDsiPkdTVElOOiAyOUFBQkNV
+OTYwM1IxWk0gJmJ1bGw7IDEwNCBNRyBSb2FkLCBCcmlnYWRlIEp1bmN0aW9uLCBCZW5nYWx1cnU8
+L2Rpdj4KICAgIDwvZGl2PgogICAgPGRpdiBzdHlsZT0icGFkZGluZzoyNHB4IDI2cHg7Ij4KICAg
+ICAgPGRpdiBzdHlsZT0iZGlzcGxheTpmbGV4O2p1c3RpZnktY29udGVudDpzcGFjZS1iZXR3ZWVu
+O2ZsZXgtd3JhcDp3cmFwO2dhcDoxMnB4O21hcmdpbi1ib3R0b206MThweDtib3JkZXItYm90dG9t
+OjFweCBzb2xpZCAjZTVlN2ViO3BhZGRpbmctYm90dG9tOjE0cHg7Ij4KICAgICAgICA8ZGl2Pgog
+ICAgICAgICAgPGRpdiBzdHlsZT0iZm9udC1zaXplOjExcHg7dGV4dC10cmFuc2Zvcm06dXBwZXJj
+YXNlO2NvbG9yOiM2YjcyODA7Zm9udC13ZWlnaHQ6NzAwOyI+QmlsbGVkIFRvPC9kaXY+CiAgICAg
+ICAgICA8ZGl2IHN0eWxlPSJmb250LXNpemU6MTVweDtmb250LXdlaWdodDo3MDA7bWFyZ2luLXRv
+cDoycHg7Ij5DYXJ0IEN1c3RvbWVyPC9kaXY+CiAgICAgICAgICAKICAgICAgICAgIDxkaXYgc3R5
+bGU9ImZvbnQtc2l6ZToxMnB4O2NvbG9yOiM0YjU1NjM7Ij5QbGFjZSBvZiBTdXBwbHk6IDI5IC0g
+S2FybmF0YWthPC9kaXY+CiAgICAgICAgPC9kaXY+CiAgICAgICAgPGRpdiBzdHlsZT0idGV4dC1h
+bGlnbjpyaWdodDsiPgogICAgICAgICAgPGRpdiBzdHlsZT0iZm9udC1zaXplOjExcHg7dGV4dC10
+cmFuc2Zvcm06dXBwZXJjYXNlO2NvbG9yOiM2YjcyODA7Zm9udC13ZWlnaHQ6NzAwOyI+VGF4IElu
+dm9pY2U8L2Rpdj4KICAgICAgICAgIDxkaXYgc3R5bGU9ImZvbnQtc2l6ZToxNnB4O2ZvbnQtd2Vp
+Z2h0OjcwMDtjb2xvcjojMDY1ZjQ2OyI+SU5WLTIwMjYxMi0wMzIxPC9kaXY+CiAgICAgICAgICA8
+ZGl2IHN0eWxlPSJmb250LXNpemU6MTJweDtjb2xvcjojNGI1NTYzOyI+RGF0ZTogMjAyNi0xMi0w
+MiAxMjowMDo1MyAmYnVsbDsgUGFpZCB2aWEgQ2FzaDwvZGl2PgogICAgICAgIDwvZGl2PgogICAg
+ICA8L2Rpdj4KICAgICAgPHRhYmxlIHN0eWxlPSJ3aWR0aDoxMDAlO2JvcmRlci1jb2xsYXBzZTpj
+b2xsYXBzZTtmb250LXNpemU6MTNweDsiPgogICAgICAgIDx0aGVhZD4KICAgICAgICAgIDx0ciBz
+dHlsZT0iYmFja2dyb3VuZDojZjlmYWZiO2NvbG9yOiMzNzQxNTE7dGV4dC1hbGlnbjpsZWZ0OyI+
+CiAgICAgICAgICAgIDx0aCBzdHlsZT0icGFkZGluZzo4cHg7Ym9yZGVyLWJvdHRvbToycHggc29s
+aWQgI2QxZDVkYjsiPiM8L3RoPgogICAgICAgICAgICA8dGggc3R5bGU9InBhZGRpbmc6OHB4O2Jv
+cmRlci1ib3R0b206MnB4IHNvbGlkICNkMWQ1ZGI7Ij5JdGVtPC90aD4KICAgICAgICAgICAgPHRo
+IHN0eWxlPSJwYWRkaW5nOjhweDtib3JkZXItYm90dG9tOjJweCBzb2xpZCAjZDFkNWRiOyI+SFNO
+PC90aD4KICAgICAgICAgICAgPHRoIHN0eWxlPSJwYWRkaW5nOjhweDtib3JkZXItYm90dG9tOjJw
+eCBzb2xpZCAjZDFkNWRiO3RleHQtYWxpZ246cmlnaHQ7Ij5RdHk8L3RoPgogICAgICAgICAgICA8
+dGggc3R5bGU9InBhZGRpbmc6OHB4O2JvcmRlci1ib3R0b206MnB4IHNvbGlkICNkMWQ1ZGI7dGV4
+dC1hbGlnbjpyaWdodDsiPlJhdGU8L3RoPgogICAgICAgICAgICA8dGggc3R5bGU9InBhZGRpbmc6
+OHB4O2JvcmRlci1ib3R0b206MnB4IHNvbGlkICNkMWQ1ZGI7dGV4dC1hbGlnbjpyaWdodDsiPlRh
+eGFibGUgKEdTVCk8L3RoPgogICAgICAgICAgICA8dGggc3R5bGU9InBhZGRpbmc6OHB4O2JvcmRl
+ci1ib3R0b206MnB4IHNvbGlkICNkMWQ1ZGI7dGV4dC1hbGlnbjpyaWdodDsiPlRvdGFsPC90aD4K
+ICAgICAgICAgIDwvdHI+CiAgICAgICAgPC90aGVhZD4KICAgICAgICA8dGJvZHk+PHRyPjx0ZCBz
+dHlsZT0ncGFkZGluZzo4cHg7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2U1ZTdlYjsnPjE8L3Rk
+Pjx0ZCBzdHlsZT0ncGFkZGluZzo4cHg7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2U1ZTdlYjtm
+b250LXdlaWdodDo2MDA7Jz5SaWNlPC90ZD48dGQgc3R5bGU9J3BhZGRpbmc6OHB4O2JvcmRlci1i
+b3R0b206MXB4IHNvbGlkICNlNWU3ZWI7Jz4xMDA2PC90ZD48dGQgc3R5bGU9J3BhZGRpbmc6OHB4
+O2JvcmRlci1ib3R0b206MXB4IHNvbGlkICNlNWU3ZWI7dGV4dC1hbGlnbjpyaWdodDsnPjI8L3Rk
+Pjx0ZCBzdHlsZT0ncGFkZGluZzo4cHg7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2U1ZTdlYjt0
+ZXh0LWFsaWduOnJpZ2h0Oyc+4oK5NTAuMDA8L3RkPjx0ZCBzdHlsZT0ncGFkZGluZzo4cHg7Ym9y
+ZGVyLWJvdHRvbToxcHggc29saWQgI2U1ZTdlYjt0ZXh0LWFsaWduOnJpZ2h0Oyc+4oK5OTUuMjQg
+KDUlKTwvdGQ+PHRkIHN0eWxlPSdwYWRkaW5nOjhweDtib3JkZXItYm90dG9tOjFweCBzb2xpZCAj
+ZTVlN2ViO3RleHQtYWxpZ246cmlnaHQ7Zm9udC13ZWlnaHQ6NjAwOyc+4oK5MTAwLjAwPC90ZD48
+L3RyPjx0cj48dGQgc3R5bGU9J3BhZGRpbmc6OHB4O2JvcmRlci1ib3R0b206MXB4IHNvbGlkICNl
+NWU3ZWI7Jz4yPC90ZD48dGQgc3R5bGU9J3BhZGRpbmc6OHB4O2JvcmRlci1ib3R0b206MXB4IHNv
+bGlkICNlNWU3ZWI7Zm9udC13ZWlnaHQ6NjAwOyc+RmxvdXI8L3RkPjx0ZCBzdHlsZT0ncGFkZGlu
+Zzo4cHg7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2U1ZTdlYjsnPjEwMDY8L3RkPjx0ZCBzdHls
+ZT0ncGFkZGluZzo4cHg7Ym9yZGVyLWJvdHRvbToxcHggc29saWQgI2U1ZTdlYjt0ZXh0LWFsaWdu
+OnJpZ2h0Oyc+MjwvdGQ+PHRkIHN0eWxlPSdwYWRkaW5nOjhweDtib3JkZXItYm90dG9tOjFweCBz
+b2xpZCAjZTVlN2ViO3RleHQtYWxpZ246cmlnaHQ7Jz7igrkzMC4wMDwvdGQ+PHRkIHN0eWxlPSdw
+YWRkaW5nOjhweDtib3JkZXItYm90dG9tOjFweCBzb2xpZCAjZTVlN2ViO3RleHQtYWxpZ246cmln
+aHQ7Jz7igrk1Ny4xNCAoNSUpPC90ZD48dGQgc3R5bGU9J3BhZGRpbmc6OHB4O2JvcmRlci1ib3R0
+b206MXB4IHNvbGlkICNlNWU3ZWI7dGV4dC1hbGlnbjpyaWdodDtmb250LXdlaWdodDo2MDA7Jz7i
+grk2MC4wMDwvdGQ+PC90cj48L3Rib2R5PgogICAgICA8L3RhYmxlPgogICAgICA8ZGl2IHN0eWxl
+PSJtYXJnaW4tdG9wOjE4cHg7YmFja2dyb3VuZDojZWNmZGY1O2JvcmRlcjoxcHggc29saWQgI2E3
+ZjNkMDtib3JkZXItcmFkaXVzOjhweDtwYWRkaW5nOjE0cHggMThweDsiPgogICAgICAgIDxkaXYg
+c3R5bGU9ImZvbnQtc2l6ZToxM3B4O2NvbG9yOiMzNzQxNTE7Ij5UYXhhYmxlIFZhbHVlOiA8c3Ry
+b25nPuKCuTE1Mi4zODwvc3Ryb25nPiAmbmJzcDt8Jm5ic3A7IFRvdGFsIEdTVDogPHN0cm9uZz7i
+grk3LjYyPC9zdHJvbmc+PC9kaXY+CiAgICAgICAgPGRpdiBzdHlsZT0iZm9udC1zaXplOjE4cHg7
+Zm9udC13ZWlnaHQ6NzAwO2NvbG9yOiMwNjVmNDY7bWFyZ2luLXRvcDo2cHg7Ij5HcmFuZCBUb3Rh
+bCBQYWlkOiDigrkxNjAuMDA8L2Rpdj4KICAgICAgPC9kaXY+CiAgICAgIDxwIHN0eWxlPSJmb250
+LXNpemU6MTJweDtjb2xvcjojNmI3MjgwO21hcmdpbi10b3A6MThweDsiPlRoYW5rIHlvdSBmb3Ig
+c2hvcHBpbmcgd2l0aCBHcm9jZXJ5UHJvIEVudGVycHJpc2UgUHZ0IEx0ZC4gWW91ciBpdGVtaXpl
+ZCBUYXggSW52b2ljZSBpcyBhbHNvIGF0dGFjaGVkIHRvIHRoaXMgZW1haWwuPC9wPgogICAgPC9k
+aXY+CiAgPC9kaXY+CjwvYm9keT4KPC9odG1sPg==
+
+--===============8926848457608857072==--
