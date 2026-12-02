@@ -7,13 +7,13 @@ from functools import wraps
 
 try:
     from flask import (
-        Flask, render_template, request, jsonify, session,
+        Flask, Response, render_template, request, jsonify, session,
         redirect, url_for, render_template_string
     )
     HAS_FLASK = True
 except ImportError:
     from standalone_flask_shim import (
-        Flask, render_template, request, jsonify, session,
+        Flask, Response, render_template, request, jsonify, session,
         redirect, url_for, render_template_string
     )
     HAS_FLASK = False
@@ -82,7 +82,11 @@ from database import (
     get_profit_and_loss_report, add_operating_expense, update_operating_expense,
     get_operating_expenses, get_expense_summary, delete_operating_expense,
     get_product_profit_analysis, get_periodic_financial_reports,
-    process_invoice_refund_or_cancel, get_refunds, get_refund_by_identifier, cancel_customer_order
+    process_invoice_refund_or_cancel, get_refunds, get_refund_by_identifier, cancel_customer_order,
+    get_upi_gateway_config, update_upi_gateway_config, create_upi_payment_intent,
+    verify_upi_payment, handle_upi_webhook, get_upi_transactions, get_upi_transaction_status,
+    get_email_config, update_email_config, send_invoice_email, get_email_delivery_logs,
+    generate_excel_report_bytes
 )
 
 app = Flask(
@@ -253,6 +257,10 @@ def api_checkout():
     company_name = data.get("company_name")
     if data.get("customer_name"):
         cust_name = data.get("customer_name")
+    if data.get("customer_email"):
+        cust_email = data.get("customer_email")
+    upi_order_ref = data.get("upi_order_ref")
+    utr_number = data.get("utr_number")
 
     result = atomic_checkout(
         session_id=sid,
@@ -265,9 +273,24 @@ def api_checkout():
         customer_address=customer_address,
         customer_state=customer_state,
         customer_state_code=customer_state_code,
-        company_name=company_name
+        company_name=company_name,
+        upi_order_ref=upi_order_ref,
+        utr_number=utr_number
     )
     status_code = result.pop("status", 200 if result.get("success") else 400)
+    if result.get("success"):
+        target_email = data.get("customer_email") or cust_email or (result.get("customer") or {}).get("email")
+        if target_email:
+            try:
+                email_cfg = get_email_config().get("config", {})
+                if email_cfg.get("is_enabled") and email_cfg.get("auto_send_on_checkout"):
+                    result["email_delivery"] = send_invoice_email(
+                        result["invoice_number"],
+                        recipient_email=target_email,
+                        triggered_by="auto_checkout"
+                    )
+            except Exception as email_exc:
+                result["email_delivery"] = {"success": False, "message": str(email_exc)}
     return jsonify(result), status_code
 
 
@@ -1211,6 +1234,169 @@ def api_customer_order_cancel(identifier):
         return jsonify({"success": False, "message": "Unauthorized"}), 401
     data = request.json or {} if request.is_json else {}
     res = cancel_customer_order(identifier, customer_id, reason=data.get("reason", "Cancelled by customer"))
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+# ── Native Excel (.xlsx) Export API ──────────────────────────────────
+@app.route("/api/admin/export/excel", methods=["GET"])
+@admin_required
+def api_admin_export_excel():
+    """Export live financial, inventory, GST, expense, and refund reports as native .xlsx."""
+    report_type = request.args.get("report_type", "pnl")
+    xlsx_bytes, filename = generate_excel_report_bytes(
+        report_type=report_type,
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+        period=request.args.get("period"),
+        granularity=request.args.get("granularity", "daily"),
+        category=request.args.get("category"),
+        search=request.args.get("search"),
+    )
+    if xlsx_bytes is None:
+        return jsonify({"success": False, "message": f"Unsupported report_type '{report_type}'."}), 400
+
+    return Response(
+        xlsx_bytes,
+        status=200,
+        headers={
+            "Content-Disposition": f'attachment; filename="{filename}"',
+            "Cache-Control": "no-store",
+        },
+        mimetype="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+# ── Real UPI Payment Gateway APIs ────────────────────────────────────
+@app.route("/api/admin/upi/config", methods=["GET", "POST"])
+@admin_required
+def api_admin_upi_config():
+    if request.method == "GET":
+        return jsonify(get_upi_gateway_config(include_secrets=False))
+    data = request.json or {}
+    res = update_upi_gateway_config(data)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/upi/transactions", methods=["GET"])
+@admin_required
+def api_admin_upi_transactions():
+    res = get_upi_transactions(
+        limit=request.args.get("limit", 50),
+        status=request.args.get("status"),
+        search=request.args.get("search"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/payment/upi/create-order", methods=["POST"])
+def api_upi_create_order():
+    _, sid = get_cart()
+    cust_id = session.get("customer_id")
+    data = request.json or {}
+    res = create_upi_payment_intent(
+        session_id=sid,
+        customer_id=cust_id,
+        amount=data.get("amount"),
+        payer_vpa=data.get("payer_vpa"),
+        description=data.get("description"),
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/payment/upi/status/<order_ref>", methods=["GET"])
+def api_upi_status(order_ref):
+    res = get_upi_transaction_status(order_ref)
+    status_code = 200 if res.get("success") else res.get("status", 404)
+    return jsonify(res), status_code
+
+
+@app.route("/api/payment/upi/verify", methods=["POST"])
+def api_upi_verify():
+    data = request.json or {}
+    res = verify_upi_payment(
+        order_ref=data.get("order_ref"),
+        payment_id=data.get("payment_id"),
+        signature=data.get("signature"),
+        utr_number=data.get("utr_number"),
+        payer_vpa=data.get("payer_vpa"),
+        approve_sandbox=bool(data.get("approve_sandbox", False)),
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/webhooks/upi", methods=["POST"])
+def api_upi_webhook():
+    raw_body = request.get_data() if hasattr(request, "get_data") else None
+    payload = request.json or {}
+    sig = request.headers.get("X-Razorpay-Signature") or request.headers.get("X-Webhook-Signature") or request.headers.get("X-UPI-Signature")
+    res = handle_upi_webhook(payload, raw_body=raw_body, header_signature=sig)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+# ── Automated Invoice Email Delivery APIs ────────────────────────────
+@app.route("/api/admin/email/config", methods=["GET", "POST"])
+@admin_required
+def api_admin_email_config():
+    if request.method == "GET":
+        return jsonify(get_email_config(include_secret=False))
+    data = request.json or {}
+    res = update_email_config(data)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/email/logs", methods=["GET"])
+@admin_required
+def api_admin_email_logs():
+    res = get_email_delivery_logs(
+        limit=request.args.get("limit", 50),
+        status=request.args.get("status"),
+        search=request.args.get("search"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/email/test", methods=["POST"])
+@admin_required
+def api_admin_email_test():
+    data = request.json or {}
+    res = send_invoice_email(
+        invoice_identifier=None,
+        recipient_email=data.get("recipient_email"),
+        triggered_by="test",
+        test_mode=True,
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/invoices/<identifier>/send-email", methods=["POST"])
+def api_send_invoice_email(identifier):
+    """Dispatch tax invoice via SMTP or Outbox for staff or matching authenticated customer."""
+    is_staff = bool(session.get("admin_logged_in") or session.get("role") in ("admin", "manager", "cashier"))
+    cust_id = session.get("customer_id")
+    if not is_staff and not cust_id:
+        return jsonify({"success": False, "message": "Authentication required."}), 401
+
+    inv = get_invoice_by_id_or_number(identifier)
+    if not inv:
+        return jsonify({"success": False, "message": "Invoice not found."}), 404
+    if not is_staff and inv.get("customer_id") != cust_id:
+        return jsonify({"success": False, "message": "Permission denied for this invoice."}), 403
+
+    data = request.json or {} if request.is_json else {}
+    triggered_by = "staff_manual" if is_staff else "customer_manual"
+    res = send_invoice_email(
+        invoice_identifier=identifier,
+        recipient_email=data.get("recipient_email") or data.get("email"),
+        triggered_by=triggered_by,
+        test_mode=False,
+    )
     status_code = 200 if res.get("success") else res.get("status", 400)
     return jsonify(res), status_code
 

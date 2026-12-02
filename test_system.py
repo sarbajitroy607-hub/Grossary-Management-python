@@ -1323,6 +1323,8 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertIn(1, versions)
         self.assertIn(6, versions)
         self.assertIn(7, versions)
+        self.assertIn(8, versions)
+        self.assertIn(9, versions)
 
         # 2. Idempotent re-run
         run_res = database.run_migrations()
@@ -1730,6 +1732,233 @@ class TestDatabaseAndAPI(unittest.TestCase):
         # Double cancellation must fail with 400
         dup_cancel = self.client.post(f"/api/customer/orders/{inv_num2}/cancel", json={"reason": "Retry"})
         self.assertEqual(dup_cancel.status_code, 400)
+
+    def test_29_excel_export_upi_gateway_and_invoice_email(self):
+        """
+        Verify Native Excel (.xlsx) Export, Real UPI Payment Gateway, and Automated Invoice Email Delivery:
+        - RBAC enforcement on admin export, gateway config, email config/logs, and invoice email
+        - Multi-sheet OOXML .xlsx generation for pnl, product_profit, financial_report, expenses, refunds, gst, inventory, full_financial_pack
+        - UPI gateway config masking, NPCI deep-link intent creation, HMAC-SHA256 verification, webhook signature check,
+          checkout linkage & replay protection, and refund linkage
+        - Automated email MIME dispatch on checkout, .eml outbox artifact verification, manual send & test endpoints
+        """
+        import email
+        import email.policy
+        import hashlib
+        import hmac
+        import io
+        import json
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        uid = uuid.uuid4().hex[:6]
+
+        # 1. RBAC guards when logged out
+        self.assertEqual(self.client.get("/api/admin/export/excel?report_type=pnl").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/upi/config").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/email/config").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/email/logs").status_code, 403)
+        self.assertEqual(self.client.post("/api/invoices/INV-DOESNOTEXIST/send-email", json={}).status_code, 401)
+
+        # Login as Admin
+        login_res = self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        self.assertEqual(login_res.status_code, 200)
+
+        # Seed a clean product & batch for realistic financial/UPI/email flows
+        prod_name = f"almond_{uid}"
+        prod_res = self.client.post("/api/admin/product/create", json={
+            "name": prod_name,
+            "price": 200.0,
+            "purchase_cost": 120.0,
+            "stock": 20,
+            "category": "Dry Fruits",
+            "hsn_code": "0802",
+            "gst_rate": 12.0,
+        })
+        self.assertIn(prod_res.status_code, (200, 201))
+
+        # 2. Configure Real UPI Payment Gateway (sandbox with HMAC & webhook secrets)
+        upi_secret = f"rzp_secret_{uid}"
+        wh_secret = f"whsec_{uid}"
+        cfg_res = self.client.post("/api/admin/upi/config", json={
+            "provider": "razorpay_upi",
+            "mode": "sandbox",
+            "merchant_vpa": "grocerypro.test@okicici",
+            "merchant_name": "GroceryPro Enterprise",
+            "gateway_key_id": f"rzp_test_{uid}",
+            "gateway_key_secret": upi_secret,
+            "webhook_secret": wh_secret,
+            "is_enabled": True,
+            "auto_verify_utr": True,
+        })
+        self.assertEqual(cfg_res.status_code, 200)
+        self.assertTrue(cfg_res.get_json()["success"])
+
+        cfg_get = self.client.get("/api/admin/upi/config").get_json()
+        self.assertTrue(cfg_get["success"])
+        self.assertEqual(cfg_get["config"]["merchant_vpa"], "grocerypro.test@okicici")
+        self.assertTrue(cfg_get["config"]["has_key_secret"])
+        self.assertNotIn(upi_secret, cfg_get["config"]["gateway_key_secret"])
+
+        # 3. Configure Automated Email Delivery (outbox_sandbox + auto_send_on_checkout)
+        em_cfg_res = self.client.post("/api/admin/email/config", json={
+            "delivery_mode": "outbox_sandbox",
+            "is_enabled": True,
+            "auto_send_on_checkout": True,
+            "from_email": "billing@grocerypro.in",
+            "from_name": "GroceryPro Enterprise",
+        })
+        self.assertEqual(em_cfg_res.status_code, 200)
+
+        # 4. Cashier POS / Cart -> Create UPI Intent -> Reject unverified checkout -> HMAC verify -> Checkout with auto-email
+        self.client.post("/api/cart/clear")
+        add_res = self.client.post("/api/cart/add", json={"item": prod_name, "qty": 2})
+        self.assertEqual(add_res.status_code, 200)
+
+        intent_res = self.client.post("/api/payment/upi/create-order", json={"description": "Test UPI Order"})
+        self.assertEqual(intent_res.status_code, 200)
+        intent_data = intent_res.get_json()
+        self.assertTrue(intent_data["success"])
+        txn = intent_data["transaction"]
+        order_ref = txn["order_ref"]
+        gw_order_id = txn["gateway_order_id"]
+        self.assertIn("upi://pay?pa=grocerypro.test@okicici", intent_data["upi_uri"])
+        self.assertGreaterEqual(txn["amount_paise"], 40000)
+
+        # Unverified UPI order_ref must be blocked at checkout
+        blocked_chk = self.client.post("/api/checkout", json={
+            "payment_method": "UPI",
+            "upi_order_ref": order_ref,
+        })
+        self.assertEqual(blocked_chk.status_code, 400)
+
+        # Bad HMAC signature must fail
+        bad_verify = self.client.post("/api/payment/upi/verify", json={
+            "order_ref": order_ref,
+            "payment_id": f"pay_{uid}_1",
+            "signature": "0000invalid",
+        })
+        self.assertEqual(bad_verify.status_code, 400)
+
+        # Valid HMAC-SHA256 signature succeeds
+        pay_id = f"pay_{uid}_ok"
+        valid_sig = hmac.new(
+            upi_secret.encode("utf-8"),
+            f"{gw_order_id}|{pay_id}".encode("utf-8"),
+            hashlib.sha256,
+        ).hexdigest()
+        good_verify = self.client.post("/api/payment/upi/verify", json={
+            "order_ref": order_ref,
+            "payment_id": pay_id,
+            "signature": valid_sig,
+            "utr_number": f"4123456{uid[:5]}".upper(),
+            "payer_vpa": "buyer@okaxis",
+        })
+        self.assertEqual(good_verify.status_code, 200)
+        self.assertEqual(good_verify.get_json()["verified_by"], "hmac_signature")
+
+        # Complete checkout -> links UPI txn + automatically dispatches tax invoice email
+        buyer_email = f"buyer_{uid}@example.com"
+        chk_res = self.client.post("/api/checkout", json={
+            "payment_method": "UPI",
+            "upi_order_ref": order_ref,
+            "customer_name": "Arjun Mehta",
+            "customer_email": buyer_email,
+        })
+        self.assertEqual(chk_res.status_code, 200)
+        chk_data = chk_res.get_json()
+        self.assertTrue(chk_data["success"])
+        self.assertEqual(chk_data["final_due_paise"], txn["amount_paise"])
+        inv_num = chk_data["invoice_number"]
+        self.assertEqual(chk_data["upi_transaction"]["invoice_number"], inv_num)
+        self.assertEqual(chk_data["upi_transaction"]["status"], "paid")
+
+        # Verify automated email delivery log & MIME .eml file on disk
+        self.assertIn("email_delivery", chk_data)
+        em_res = chk_data["email_delivery"]
+        self.assertTrue(em_res["success"])
+        self.assertEqual(em_res["log"]["status"], "simulated_outbox")
+        self.assertEqual(em_res["log"]["triggered_by"], "auto_checkout")
+        eml_path = os.path.join(database.BASE_DIR, em_res["log"]["outbox_file"])
+        self.assertTrue(os.path.exists(eml_path))
+        with open(eml_path, "rb") as f:
+            parsed_msg = email.message_from_bytes(f.read(), policy=email.policy.default)
+        self.assertIn(inv_num, parsed_msg["Subject"])
+        self.assertEqual(parsed_msg["To"], buyer_email)
+        attachments = list(parsed_msg.iter_attachments())
+        self.assertGreaterEqual(len(attachments), 1, "Tax invoice HTML attachment should be present")
+
+        # Replaying already-settled upi_order_ref on a new cart must fail with 409
+        self.client.post("/api/cart/add", json={"item": prod_name, "qty": 1})
+        replay_chk = self.client.post("/api/checkout", json={
+            "payment_method": "UPI",
+            "upi_order_ref": order_ref,
+        })
+        self.assertEqual(replay_chk.status_code, 409)
+        self.client.post("/api/cart/clear")
+
+        # 5. Asynchronous UPI Webhook with HMAC-SHA256 verification
+        wh_intent = self.client.post("/api/payment/upi/create-order", json={"amount": 150.0}).get_json()
+        wh_ref = wh_intent["transaction"]["order_ref"]
+        wh_payload = {
+            "event": "payment.captured",
+            "order_ref": wh_ref,
+            "payment_id": f"pay_wh_{uid}",
+            "utr_number": f"5987654{uid[:5]}".upper(),
+        }
+        wh_raw = json.dumps(wh_payload, separators=(",", ":")).encode("utf-8")
+        wh_sig = hmac.new(wh_secret.encode("utf-8"), wh_raw, hashlib.sha256).hexdigest()
+
+        bad_wh = self.client.post("/api/webhooks/upi", json=wh_payload, headers={"X-Webhook-Signature": "bad"})
+        self.assertEqual(bad_wh.status_code, 401)
+
+        good_wh = self.client.post("/api/webhooks/upi", data=wh_raw, headers={"X-Webhook-Signature": wh_sig, "Content-Type": "application/json"})
+        self.assertEqual(good_wh.status_code, 200)
+        self.assertEqual(good_wh.get_json()["transaction"]["status"], "paid")
+
+        # Cancelling the linked invoice updates UpiTransaction status -> 'refunded'
+        cancel_res = self.client.post(f"/api/admin/invoices/{inv_num}/refund", json={
+            "action_type": "full_cancellation",
+            "reason": "UPI order cancelled",
+            "restock_items": True,
+        })
+        self.assertEqual(cancel_res.status_code, 200)
+        st_after = self.client.get(f"/api/payment/upi/status/{order_ref}").get_json()
+        self.assertEqual(st_after["transaction"]["status"], "refunded")
+
+        # Manual invoice email & admin test email & delivery logs API
+        man_em = self.client.post(f"/api/invoices/{inv_num}/send-email", json={"recipient_email": buyer_email})
+        self.assertEqual(man_em.status_code, 200)
+        test_em = self.client.post("/api/admin/email/test", json={"recipient_email": "owner@grocerypro.in"})
+        self.assertEqual(test_em.status_code, 200)
+        logs_res = self.client.get(f"/api/admin/email/logs?search={inv_num}").get_json()
+        self.assertTrue(logs_res["success"])
+        self.assertGreaterEqual(len(logs_res["logs"]), 2)
+
+        # 6. Native Multi-Sheet Excel (.xlsx) Export verification across all report types
+        for r_type, min_sheets in [
+            ("pnl", 4),
+            ("product_profit", 1),
+            ("financial_report", 1),
+            ("expenses", 2),
+            ("refunds", 1),
+            ("gst", 3),
+            ("inventory", 1),
+            ("full_financial_pack", 7),
+        ]:
+            ex_res = self.client.get(f"/api/admin/export/excel?report_type={r_type}")
+            self.assertEqual(ex_res.status_code, 200, f"Excel export failed for {r_type}")
+            self.assertIn("spreadsheetml.sheet", ex_res.mimetype or "")
+            zf = zipfile.ZipFile(io.BytesIO(ex_res.data))
+            names = zf.namelist()
+            self.assertIn("[Content_Types].xml", names)
+            self.assertIn("xl/workbook.xml", names)
+            self.assertIn("xl/styles.xml", names)
+            sheet_xmls = [n for n in names if n.startswith("xl/worksheets/sheet") and n.endswith(".xml")]
+            self.assertGreaterEqual(len(sheet_xmls), min_sheets, f"Unexpected sheet count for {r_type}")
+            for xml_name in names:
+                if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
+                    ET.fromstring(zf.read(xml_name))
 
 
 if __name__ == "__main__":

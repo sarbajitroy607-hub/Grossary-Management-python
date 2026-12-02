@@ -1259,20 +1259,37 @@
         <!-- UPI / QR CODE PANE -->
         <div id="pane-UPI" class="pay-pane">
           <div class="upi-qr-card">
-            <div style="font-size:11.5px;font-weight:800;color:#0b1c30;display:flex;align-items:center;gap:6px;">
-              <span class="material-icons" style="font-size:16px;color:#0284c7;">qr_code_scanner</span>
-              Scan to Pay with Any UPI App
+            <div style="font-size:11.5px;font-weight:800;color:#0b1c30;display:flex;align-items:center;justify-content:space-between;width:100%;gap:6px;">
+              <span style="display:flex;align-items:center;gap:6px;">
+                <span class="material-icons" style="font-size:16px;color:#0284c7;">qr_code_scanner</span>
+                Live UPI Gateway Payment
+              </span>
+              <span id="upi-provider-label" style="font-size:9.5px;background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:999px;font-weight:800;">NPCI DIRECT</span>
             </div>
             <img id="upi-qr-image" class="upi-qr-img" src="" alt="UPI QR Code"/>
             <div style="font-size:10.5px;color:#475569;margin-top:2px;">
-              UPI ID: <strong>grocerypro@upi</strong> · Lane 04
+              VPA: <strong id="upi-merchant-vpa-label">grocerypro@okaxis</strong> · Ref: <strong id="upi-order-ref-label" style="font-family:monospace;">Ready</strong>
             </div>
             <div style="font-size:13px;font-weight:800;color:#006d30;margin-top:2px;">
               Amount: <span id="upi-qr-amt">₹0.00</span>
             </div>
-            <div class="upi-pulse-badge" id="upi-scan-status-badge" style="margin-top:6px;cursor:pointer;" onclick="simulateUpiScan()" title="Click to simulate customer payment scan">
+            <div style="display:flex;gap:6px;width:100%;margin-top:8px;">
+              <button type="button" class="btn btn-sm" onclick="generateLiveUpiOrder()" style="flex:1;background:#0284c7;color:white;border:none;border-radius:7px;padding:6px 8px;font-size:10.5px;font-weight:700;cursor:pointer;">
+                Create Live Order
+              </button>
+              <button type="button" class="btn btn-sm" onclick="confirmSandboxUpi()" style="flex:1;background:#059669;color:white;border:none;border-radius:7px;padding:6px 8px;font-size:10.5px;font-weight:700;cursor:pointer;">
+                Verify Sandbox
+              </button>
+            </div>
+            <div style="display:flex;gap:5px;width:100%;margin-top:6px;">
+              <input id="upi-utr-input" type="text" maxlength="24" placeholder="Enter 12-digit Bank UTR / RRN" style="flex:1;height:28px;border-radius:6px;border:1px solid #cbd5e1;padding:0 8px;font-size:11px;font-family:monospace;"/>
+              <button type="button" class="btn btn-sm" onclick="verifyLiveUpiWithUtr()" style="background:#0f172a;color:white;border:none;border-radius:6px;padding:0 10px;font-size:10.5px;font-weight:700;cursor:pointer;">
+                Verify UTR
+              </button>
+            </div>
+            <div class="upi-pulse-badge" id="upi-scan-status-badge" style="margin-top:7px;cursor:pointer;" onclick="confirmSandboxUpi()" title="Create/verify UPI gateway payment">
               <span class="material-icons" id="upi-scan-status-icon" style="font-size:13px;">hourglass_top</span>
-              <span id="upi-scan-status-text">Waiting for Customer Scan (Click to simulate)</span>
+              <span id="upi-scan-status-text">Awaiting UPI Order / Verification</span>
             </div>
           </div>
         </div>
@@ -1297,6 +1314,15 @@
               </button>
             </div>
           </div>
+        </div>
+
+        <!-- AUTOMATED INVOICE EMAIL DISPATCH -->
+        <div style="background:#f0fdf4;border:1px solid #bbf7d0;border-radius:10px;padding:8px 10px;margin-bottom:8px;">
+          <label style="font-size:10px;font-weight:700;color:#166534;display:flex;align-items:center;gap:5px;margin-bottom:4px;">
+            <span class="material-icons" style="font-size:14px;">mark_email_read</span>
+            Auto-Email Tax Invoice (Optional)
+          </label>
+          <input type="email" id="checkout-customer-email" class="form-input" placeholder="customer@example.com (auto-dispatches GST invoice)" style="font-size:11.5px;padding:6px 8px;width:100%;border:1px solid #86efac;border-radius:6px;background:white;"/>
         </div>
 
         <!-- B2B TAX INVOICE DRAWER (OPTIONAL) -->
@@ -1375,6 +1401,9 @@
         </button>
         <button class="btn btn-secondary btn-full" id="btn-open-gst-invoice" onclick="openFullGstTaxInvoice()" style="gap:6px;font-size:12px;padding:8px;">
           <span class="material-icons" style="font-size:16px;color:var(--primary);">open_in_new</span> Open Official GST Tax Invoice
+        </button>
+        <button class="btn btn-secondary btn-full" id="btn-email-receipt-invoice" onclick="emailCurrentReceiptInvoice()" style="gap:6px;font-size:12px;padding:8px;background:#ecfdf5;border:1px solid #a7f3d0;color:#065f46;">
+          <span class="material-icons" style="font-size:16px;">mail</span> Email Tax Invoice to Customer
         </button>
         <button class="btn btn-full" onclick="nextCustomer()" style="background:#0b1c30;color:white;font-size:13px;font-weight:700;padding:10px;border-radius:10px;border:none;cursor:pointer;">
           <span class="material-icons" style="font-size:16px;vertical-align:middle;">arrow_forward</span> Next Customer / New Sale
@@ -1911,47 +1940,146 @@
     }
 
     let currentCardAuthCode = 'AUTH-88219';
+    let activeUpiOrderRef = null;
+    let activeUpiVerified = false;
+    let activeUpiUtr = '';
 
-    function updateUpiQr() {
-      const qrAmt = document.getElementById('upi-qr-amt');
-      const qrImg = document.getElementById('upi-qr-image');
+    function _setUpiStatusBadge(verified, labelText) {
       const badge = document.getElementById('upi-scan-status-badge');
       const icon = document.getElementById('upi-scan-status-icon');
       const text = document.getElementById('upi-scan-status-text');
-
-      if (badge && text) {
-        badge.style.background = '#e0f2fe';
-        badge.style.color = '#0284c7';
-        badge.style.animation = 'pulse 1.8s infinite';
-        if (icon) icon.textContent = 'hourglass_top';
-        text.textContent = 'Waiting for Customer Scan (Click to simulate)';
-      }
-
-      if (qrAmt) qrAmt.textContent = '₹' + currentGrandTotal.toFixed(2);
-      if (qrImg) {
-        if (currentGrandTotal > 0) {
-          const upiUri = `upi://pay?pa=grocerypro@upi&pn=GroceryPro&am=${currentGrandTotal.toFixed(2)}&cu=INR`;
-          qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(upiUri)}`;
-        } else {
-          qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=upi%3A%2F%2Fpay%3Fpa%3Dgrocerypro%40upi%26pn%3DGroceryPro%26cu%3DINR`;
-        }
-      }
-    }
-
-    function simulateUpiScan() {
-      const badge = document.getElementById('upi-scan-status-badge');
-      const icon = document.getElementById('upi-scan-status-icon');
-      const text = document.getElementById('upi-scan-status-text');
-      if (badge && text) {
+      if (!badge || !text) return;
+      if (verified) {
         badge.style.background = '#dcfce7';
         badge.style.color = '#15803d';
         badge.style.animation = 'none';
         if (icon) icon.textContent = 'check_circle';
-        text.textContent = '✓ Customer Scan Confirmed & Verified!';
-        playBeep(true);
-        showToast('UPI customer payment scanned & verified!', 'success');
+        text.textContent = labelText || '✓ UPI Payment Verified & Ready to Settle';
+      } else {
+        badge.style.background = '#e0f2fe';
+        badge.style.color = '#0284c7';
+        badge.style.animation = 'pulse 1.8s infinite';
+        if (icon) icon.textContent = 'hourglass_top';
+        text.textContent = labelText || 'Click Create Live Order or Verify Sandbox';
       }
     }
+
+    function updateUpiQr(customUri) {
+      const qrAmt = document.getElementById('upi-qr-amt');
+      const qrImg = document.getElementById('upi-qr-image');
+      if (!activeUpiVerified) {
+        _setUpiStatusBadge(false, activeUpiOrderRef ? `Order ${activeUpiOrderRef} pending verification` : 'Click Create Live Order or Verify Sandbox');
+      }
+      if (qrAmt) qrAmt.textContent = '₹' + currentGrandTotal.toFixed(2);
+      if (qrImg) {
+        const uri = customUri || (currentGrandTotal > 0
+          ? `upi://pay?pa=grocerypro@okaxis&pn=GroceryPro&am=${currentGrandTotal.toFixed(2)}&cu=INR`
+          : 'upi://pay?pa=grocerypro@okaxis&pn=GroceryPro&cu=INR');
+        qrImg.src = `https://api.qrserver.com/v1/create-qr-code/?size=160x160&data=${encodeURIComponent(uri)}`;
+      }
+    }
+
+    async function generateLiveUpiOrder() {
+      if (currentGrandTotal <= 0) {
+        showToast('Add items to cart before generating UPI order', 'warning');
+        return null;
+      }
+      try {
+        const res = await fetch('/api/payment/upi/create-order', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ amount: currentGrandTotal.toFixed(2), description: 'Cashier POS Checkout' })
+        });
+        const data = await res.json();
+        if (!data.success) {
+          showToast(data.message || 'Could not create UPI order', 'error');
+          return null;
+        }
+        const txn = data.transaction || {};
+        activeUpiOrderRef = txn.order_ref;
+        activeUpiVerified = false;
+        activeUpiUtr = '';
+        const refEl = document.getElementById('upi-order-ref-label');
+        const vpaEl = document.getElementById('upi-merchant-vpa-label');
+        const provEl = document.getElementById('upi-provider-label');
+        if (refEl) refEl.textContent = txn.order_ref || 'Ready';
+        if (vpaEl) vpaEl.textContent = txn.payee_vpa || 'grocerypro@okaxis';
+        if (provEl) provEl.textContent = String(data.provider || 'npci_upi_direct').toUpperCase();
+        updateUpiQr(data.upi_uri);
+        showToast(`UPI Gateway Order created: ${txn.order_ref}`, 'success');
+        return txn;
+      } catch (e) {
+        showToast('Error contacting UPI gateway', 'error');
+        return null;
+      }
+    }
+
+    async function verifyLiveUpiWithUtr() {
+      const utr = (document.getElementById('upi-utr-input')?.value || '').trim();
+      if (!utr) {
+        showToast('Enter a 12-digit Bank UTR / RRN number first', 'warning');
+        return;
+      }
+      if (!activeUpiOrderRef) {
+        const created = await generateLiveUpiOrder();
+        if (!created) return;
+      }
+      try {
+        const res = await fetch('/api/payment/upi/verify', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ order_ref: activeUpiOrderRef, utr_number: utr })
+        });
+        const data = await res.json();
+        if (!data.success) {
+          playBeep(false);
+          showToast(data.message || 'UTR verification failed', 'error');
+          return;
+        }
+        activeUpiVerified = true;
+        activeUpiUtr = (data.transaction && data.transaction.utr_number) || utr;
+        playBeep(true);
+        _setUpiStatusBadge(true, `✓ Verified UTR: ${activeUpiUtr}`);
+        showToast(`UPI payment verified (UTR: ${activeUpiUtr})`, 'success');
+      } catch (e) {
+        showToast('Error verifying UTR', 'error');
+      }
+    }
+
+    async function confirmSandboxUpi() {
+      if (currentGrandTotal <= 0) {
+        showToast('Add items to cart first', 'warning');
+        return;
+      }
+      if (!activeUpiOrderRef) {
+        const created = await generateLiveUpiOrder();
+        if (!created) return;
+      }
+      try {
+        const res = await fetch('/api/payment/upi/verify', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ order_ref: activeUpiOrderRef, approve_sandbox: true })
+        });
+        const data = await res.json();
+        if (!data.success) {
+          playBeep(false);
+          showToast(data.message || 'Sandbox verification failed', 'error');
+          return;
+        }
+        activeUpiVerified = true;
+        activeUpiUtr = (data.transaction && data.transaction.utr_number) || '';
+        const utrInp = document.getElementById('upi-utr-input');
+        if (utrInp && activeUpiUtr) utrInp.value = activeUpiUtr;
+        playBeep(true);
+        _setUpiStatusBadge(true, `✓ Verified Sandbox UPI (${activeUpiOrderRef})`);
+        showToast('UPI gateway payment confirmed & linked!', 'success');
+      } catch (e) {
+        showToast('Sandbox confirmation error', 'error');
+      }
+    }
+
+    function simulateUpiScan() { confirmSandboxUpi(); }
 
     function updateCardPos() {
       const cardAmt = document.getElementById('card-pos-amt');
@@ -2042,6 +2170,32 @@
       }
     }
 
+    async function emailCurrentReceiptInvoice() {
+      const invNo = currentReceiptData && currentReceiptData.invoiceNumber;
+      if (!invNo) {
+        showToast('No invoice available to email', 'error');
+        return;
+      }
+      const typedEmail = (document.getElementById('checkout-customer-email')?.value || '').trim();
+      const email = window.prompt(`Send Tax Invoice ${invNo} to email address:`, typedEmail || 'customer@example.com');
+      if (!email) return;
+      try {
+        const res = await fetch(`/api/invoices/${encodeURIComponent(invNo)}/send-email`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ recipient_email: email.trim() })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message || `Invoice ${invNo} emailed to ${email}`, 'success');
+        } else {
+          showToast(data.message || 'Email delivery failed', 'error');
+        }
+      } catch (e) {
+        showToast('Error sending invoice email', 'error');
+      }
+    }
+
     // Finalize Checkout
     async function finalizeCheckout() {
       const tenderVal = parseFloat(document.getElementById('tender-amt').value) || 0;
@@ -2051,9 +2205,15 @@
         return;
       }
 
+      if (currentPaymentMethod === 'UPI' && activeUpiOrderRef && !activeUpiVerified) {
+        showToast('Verify the created UPI Order (UTR or Sandbox) before finalizing checkout', 'warning');
+        return;
+      }
+
       const customerGstin = (document.getElementById('customer-gstin') ? document.getElementById('customer-gstin').value : '').trim().toUpperCase();
       const customerCompany = (document.getElementById('customer-company') ? document.getElementById('customer-company').value : '').trim();
       const customerStateCode = (document.getElementById('customer-state-code') ? document.getElementById('customer-state-code').value : '').trim();
+      const customerEmail = (document.getElementById('checkout-customer-email') ? document.getElementById('checkout-customer-email').value : '').trim();
 
       try {
         const res = await fetch('/api/checkout', {
@@ -2064,12 +2224,25 @@
             tender_amount: currentPaymentMethod === 'Cash' ? (tenderVal || currentGrandTotal) : currentGrandTotal,
             customer_gstin: customerGstin || null,
             company_name: customerCompany || null,
-            customer_state_code: customerStateCode || null
+            customer_state_code: customerStateCode || null,
+            customer_email: customerEmail || null,
+            upi_order_ref: (currentPaymentMethod === 'UPI' && activeUpiVerified) ? activeUpiOrderRef : null,
+            utr_number: (currentPaymentMethod === 'UPI' && activeUpiUtr) ? activeUpiUtr : null
           })
         });
         const data = await res.json();
         if (data.success) {
           playBeep(true);
+          activeUpiOrderRef = null;
+          activeUpiVerified = false;
+          activeUpiUtr = '';
+          const refEl = document.getElementById('upi-order-ref-label');
+          const utrEl = document.getElementById('upi-utr-input');
+          if (refEl) refEl.textContent = 'Ready';
+          if (utrEl) utrEl.value = '';
+          if (document.getElementById('checkout-customer-email')) document.getElementById('checkout-customer-email').value = '';
+          _setUpiStatusBadge(false, 'Click Create Live Order or Verify Sandbox');
+
           showReceipt(
             data.receipt,
             data.grand_total,
@@ -2083,6 +2256,12 @@
           await loadCart();
           document.getElementById('tender-amt').value = '';
           calculateChange();
+
+          if (data.email_delivery && data.email_delivery.success) {
+            showToast(`Auto-email dispatched: ${data.email_delivery.message}`, 'success');
+          } else if (data.email_delivery && !data.email_delivery.skipped && data.email_delivery.message) {
+            showToast(`Email notice: ${data.email_delivery.message}`, 'warning');
+          }
 
           // Low stock notification on cashier terminal
           if (data.low_stock_alerts && data.low_stock_alerts.length > 0) {

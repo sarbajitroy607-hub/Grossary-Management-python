@@ -142,6 +142,19 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
   - Optional inventory & batch restocking toggle (`restock_items`) separating resalable returns (`refund_restock`) from damaged/spoiled write-offs (`refund_damaged`).
   - Exact `Decimal`/paise reversal of revenue, COGS, and CGST/SGST/IGST pools synchronized automatically across Z-Reports, P&L statements, Product Profitability, and GSTR tax reporting.
 
+### 17. 📊 Native Multi-Sheet Excel (`.xlsx`) Report Export
+- **Zero-Dependency OOXML Generator (`xlsx_exporter.py`)**: Builds valid OOXML `.xlsx` spreadsheets natively using Python's standard library (`zipfile`, XML stylesheet, shared styles, dark-green frozen table headers, INR `₹#,##0.00` currency formatting, `%` formatting, and auto-sized column widths).
+- **Comprehensive Export Endpoint (`GET /api/admin/export/excel`)**: Download filtered native `.xlsx` workbooks across `pnl`, `product_profit`, `financial_report`, `expenses`, `refunds`, `gst`, `inventory`, and `full_financial_pack` (7-sheet executive financial workbook Pack).
+
+### 18. 💳 Real UPI Payment Gateway Integration
+- **Persistent Gateway Configuration (`/api/admin/upi/config`)**: Configure `npci_upi_direct`, `razorpay_upi`, `cashfree_upi`, or `phonepe_pg` in `sandbox` or `live` mode with Merchant VPA, MCC (`5411`), API Key ID/Secret, and Webhook Signing Secret (returned masked on reads).
+- **Live UPI Intent & Order Creation (`POST /api/payment/upi/create-order`)**: Generates compliant NPCI `upi://pay?pa=...&am=...&cu=INR` QR deep-links calculated cleanly in paise, and calls Razorpay Orders API over HTTPS Basic Auth when `razorpay_upi` is configured in `live` mode.
+- **HMAC-SHA256, UTR & Webhook Verification (`POST /api/payment/upi/verify`, `POST /api/webhooks/upi`)**: Cryptographically validates gateway signatures (`hmac.compare_digest`), 10–24 char Bank UTR/RRN references, and asynchronous webhook callbacks, enforcing replay-safe 1-to-1 settlement linkage inside `atomic_checkout` and automatic `"refunded"` status updates on full invoice cancellation.
+
+### 19. 📧 Automated Invoice Email Delivery
+- **Configurable Transport (`/api/admin/email/config`, `/api/admin/email/logs`, `/api/admin/email/test`)**: Supports live SMTP with TLS/SSL (`smtplib`) as well as persistent local `outbox_sandbox` MIME `.eml` generation in `data/outbox/` for zero-network inspection and auditing.
+- **Rich MIME HTML + Attached Tax Invoice (`POST /api/invoices/<id>/send-email`)**: Automatically dispatches itemized GST Tax Invoices on successful `/api/checkout` when `auto_send_on_checkout` is enabled, or on-demand from Cashier POS and Admin Invoices ledger with full RBAC checks and database audit logs (`EmailDeliveryLog`).
+
 ---
 
 ## 📁 Project Structure
@@ -150,13 +163,15 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 Grossary-Management-python-main/
 ├── app.py                  # Core Flask web application & API routing
 ├── database.py             # SQLAlchemy models, SQLite configuration, Decimal engine & migrations
+├── xlsx_exporter.py        # Zero-dependency native OOXML multi-sheet Excel (.xlsx) generator
 ├── run_tests.py            # Zero-dependency universal test runner
 ├── standalone_flask_shim.py# Standard-library Flask API emulator for inspection environments
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 28-test automated test suite
+├── test_system.py          # Comprehensive 29-test automated test suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── .secret_key         # Cryptographically generated session secret key (auto-generated)
+│   ├── outbox/             # Local RFC-2822 MIME .eml invoice audit files (outbox_sandbox mode)
 │   ├── products.csv        # Legacy/migration product catalog
 │   └── sales.csv           # Legacy/migration sales log
 ├── templates/
@@ -221,7 +236,7 @@ python run_tests.py
 python -m unittest test_system.py
 ```
 
-### Test Coverage (28 Comprehensive Tests)
+### Test Coverage (29 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -250,6 +265,7 @@ python -m unittest test_system.py
 26. `test_26_profit_and_loss_dashboard`: Verifies Profit & Loss income statement equations in Decimal/paise, batch-level COGS snapshots, operating expenses CRUD, shrinkage losses, category/product margins, and RBAC protection.
 27. `test_27_productwise_profit_analysis_and_periodic_reports`: Verifies SKU-level profit analysis, margin filtering, dead-stock classification, and Daily/Weekly/Monthly financial report rollups with exact paise invariants.
 28. `test_28_expense_management_and_refund_cancellations`: Verifies enhanced expense CRUD/status approvals, partial/full refunds with restock/damaged stock toggles, sequential credit notes (`CN-...`), customer self-cancellation, over-refund protection, and RBAC guards.
+29. `test_29_excel_export_upi_gateway_and_invoice_email`: Verifies native multi-sheet OOXML `.xlsx` report generation (`pnl`, `product_profit`, `financial_report`, `expenses`, `refunds`, `gst`, `inventory`, `full_financial_pack`), UPI gateway configuration/masking, NPCI `upi://pay` intent creation, HMAC-SHA256 & webhook verification, replay-safe checkout linkage, refund status sync, automated checkout invoice emails, MIME `.eml` attachments, and RBAC protections.
 
 ---
 

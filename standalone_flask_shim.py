@@ -12,6 +12,15 @@ import urllib.parse
 from datetime import timedelta
 
 
+class _CaseInsensitiveHeaders(dict):
+    def get(self, key, default=None):
+        lk = str(key).lower()
+        for k, v in self.items():
+            if str(k).lower() == lk:
+                return v
+        return default
+
+
 class RequestContext:
     def __init__(self):
         self.method = "GET"
@@ -19,7 +28,13 @@ class RequestContext:
         self.args = {}
         self.json = None
         self.form = {}
-        self.headers = {}
+        self.headers = _CaseInsensitiveHeaders()
+        self.raw_data = b""
+
+    def get_data(self, as_text=False):
+        if as_text:
+            return self.raw_data.decode("utf-8", errors="replace") if isinstance(self.raw_data, (bytes, bytearray)) else str(self.raw_data or "")
+        return self.raw_data if isinstance(self.raw_data, (bytes, bytearray)) else str(self.raw_data or "").encode("utf-8")
 
     @property
     def is_json(self):
@@ -126,9 +141,18 @@ class TestClient:
         request.method = method.upper()
         request.path = req_path
         request.args = flattened_args
-        request.json = json_data
+        if isinstance(data, (bytes, bytearray, str)) and json_data is None:
+            raw_bytes = data if isinstance(data, (bytes, bytearray)) else data.encode("utf-8")
+            request.raw_data = raw_bytes
+            try:
+                request.json = json.loads(raw_bytes.decode("utf-8"))
+            except Exception:
+                request.json = None
+        else:
+            request.json = json_data
+            request.raw_data = json.dumps(json_data, separators=(",", ":")).encode("utf-8") if json_data is not None else b""
         request.form = data if isinstance(data, dict) else {}
-        request.headers = headers or {}
+        request.headers = _CaseInsensitiveHeaders(headers or {})
         
         # Load this client instance's isolated session into the active session proxy
         session.clear()

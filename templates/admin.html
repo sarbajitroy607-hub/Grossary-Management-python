@@ -210,6 +210,9 @@
         <a href="#refund-management" class="nav-link" onclick="document.getElementById('refund-management').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">assignment_return</span> Refunds &amp; Cancellations
         </a>
+        <a href="#integrations-hub" class="nav-link" onclick="document.getElementById('integrations-hub').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">hub</span> UPI Gateway, Email &amp; Excel
+        </a>
       </nav>
     </div>
     <div>
@@ -258,6 +261,9 @@
             </button>
             <button class="btn btn-secondary btn-sm" onclick="document.getElementById('pnl-dashboard').scrollIntoView({behavior:'smooth'})">
               <span class="material-icons">trending_up</span> P&amp;L Dashboard
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('full_financial_pack')" title="Download Complete 6-Sheet Financial Excel Workbook">
+              <span class="material-icons">table_view</span> Full Financial Excel
             </button>
             <button class="btn btn-secondary btn-sm" onclick="exportInventoryCsv()">
               <span class="material-icons">upload_file</span> Bulk CSV Import
@@ -614,6 +620,9 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('gst')" title="Download GSTR-1 &amp; Tax Invoices Excel (.xlsx)">
+              <span class="material-icons">table_view</span> Export GSTR-1 (.xlsx)
+            </button>
             <button class="btn btn-secondary btn-sm" onclick="loadGstTaxReport(); loadInvoices();">
               <span class="material-icons">refresh</span> Refresh
             </button>
@@ -714,6 +723,9 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('pnl')" title="Download Native Multi-Sheet Excel (.xlsx)">
+              <span class="material-icons">table_view</span> Export P&amp;L (.xlsx)
+            </button>
             <button class="btn btn-secondary btn-sm" onclick="exportPnlCsv()" title="Download P&amp;L Statement CSV">
               <span class="material-icons">download</span> Export P&amp;L CSV
             </button>
@@ -864,6 +876,9 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('product_profit')" title="Download Product Profit Excel (.xlsx)">
+              <span class="material-icons">table_view</span> Export Profit (.xlsx)
+            </button>
             <button class="btn btn-secondary btn-sm" onclick="exportProductProfitCsv()">
               <span class="material-icons">download</span> Export SKU Profit CSV
             </button>
@@ -966,6 +981,9 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('financial_report')" title="Download Periodic Financial Report Excel (.xlsx)">
+              <span class="material-icons">table_view</span> Export Report (.xlsx)
+            </button>
             <button class="btn btn-secondary btn-sm" onclick="exportPeriodicReportCsv()">
               <span class="material-icons">download</span> Export Report CSV
             </button>
@@ -1070,6 +1088,9 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('expenses')" title="Download Expenses Excel (.xlsx)">
+              <span class="material-icons">table_view</span> Export Expenses (.xlsx)
+            </button>
             <button class="btn btn-secondary btn-sm" onclick="exportExpensesCsv()">
               <span class="material-icons">download</span> Export Expenses CSV
             </button>
@@ -1166,6 +1187,9 @@
             </div>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('refunds')" title="Download Refunds &amp; Credit Notes Excel (.xlsx)">
+              <span class="material-icons">table_view</span> Export Refunds (.xlsx)
+            </button>
             <button class="btn btn-secondary btn-sm" onclick="exportRefundsCsv()">
               <span class="material-icons">download</span> Export Refunds CSV
             </button>
@@ -1232,6 +1256,199 @@
               <tr><td colspan="9" style="text-align:center;padding:28px;color:var(--outline);">Loading refund &amp; cancellation ledger…</td></tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- ═══ EXCEL EXPORT, REAL UPI GATEWAY & AUTOMATED INVOICE EMAIL HUB ═══ -->
+      <section class="table-card mb-lg" id="integrations-hub" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:var(--primary);">hub</span>
+              Excel Workbooks, Real UPI Payment Gateway &amp; Automated Invoice Email
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Native multi-sheet .xlsx exports, Razorpay / NPCI UPI intent &amp; HMAC settlement verification, and SMTP / Outbox automatic GST invoice emails
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-primary btn-sm" onclick="downloadExcelReport('full_financial_pack')">
+              <span class="material-icons">table_view</span> Download Full Financial Pack (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadUpiGatewayConfig(); loadUpiTransactions(); loadEmailConfig(); loadEmailLogs();">
+              <span class="material-icons">refresh</span> Refresh Hub
+            </button>
+          </div>
+        </div>
+
+        <!-- Quick Multi-Sheet Excel Downloads Bar -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:12px var(--space-lg);display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <span style="font-size:11px;font-weight:800;text-transform:uppercase;color:#475569;margin-right:4px;">Excel (.xlsx) Exports:</span>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('pnl')">P&amp;L Statement</button>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('product_profit')">Product Profit</button>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('financial_report')">Periodic D/W/M Report</button>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('expenses')">Expenses Ledger</button>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('refunds')">Refunds &amp; Credit Notes</button>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('gst')">GSTR-1 &amp; Invoices</button>
+          <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('inventory')">Inventory Catalog</button>
+        </div>
+
+        <!-- Gateway & Email Config Split -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:var(--space-lg);background:#fff;">
+          <!-- UPI Payment Gateway Card -->
+          <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <div>
+                <div style="font-size:14px;font-weight:800;color:var(--on-surface);">Real UPI Payment Gateway</div>
+                <div style="font-size:11px;color:var(--outline);">Configure Merchant VPA, Provider (NPCI Direct / Razorpay / Cashfree / PhonePe) &amp; HMAC secrets</div>
+              </div>
+              <span id="upi-cfg-mode-badge" class="badge" style="background:#dcfce7;color:#15803d;font-weight:700;">SANDBOX</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Gateway Provider</label>
+                <select id="upi-cfg-provider" class="form-input form-select" style="font-size:12px;">
+                  <option value="npci_upi_direct">NPCI UPI Direct</option>
+                  <option value="razorpay_upi">Razorpay UPI Gateway</option>
+                  <option value="cashfree_upi">Cashfree Payments UPI</option>
+                  <option value="phonepe_pg">PhonePe Business PG</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Environment Mode</label>
+                <select id="upi-cfg-mode" class="form-input form-select" style="font-size:12px;">
+                  <option value="sandbox">Sandbox (Safe Test)</option>
+                  <option value="live">Live Production API</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Merchant UPI VPA</label>
+                <input id="upi-cfg-vpa" class="form-input" placeholder="grocerypro@okaxis" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Merchant Legal Name</label>
+                <input id="upi-cfg-mname" class="form-input" placeholder="GroceryPro Enterprise Pvt Ltd" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Gateway Key ID</label>
+                <input id="upi-cfg-key-id" class="form-input" placeholder="rzp_live_... (optional in sandbox)" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Key Secret (HMAC-SHA256)</label>
+                <input id="upi-cfg-key-secret" type="password" class="form-input" placeholder="Leave blank to keep existing" style="font-size:12px;"/>
+              </div>
+              <div class="form-group" style="grid-column:span 2;">
+                <label class="form-label" style="font-size:11px;">Webhook Signing Secret</label>
+                <input id="upi-cfg-webhook-secret" type="password" class="form-input" placeholder="Webhook secret for /api/webhooks/upi" style="font-size:12px;"/>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-top:10px;">
+              <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="upi-cfg-enabled" checked/> Gateway Enabled
+              </label>
+              <button class="btn btn-primary btn-sm" onclick="saveUpiGatewayConfig()">Save UPI Gateway Settings</button>
+            </div>
+          </div>
+
+          <!-- Automated Email Delivery Card -->
+          <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px;">
+              <div>
+                <div style="font-size:14px;font-weight:800;color:var(--on-surface);">Automated Invoice Email Delivery</div>
+                <div style="font-size:11px;color:var(--outline);">Auto-dispatch MIME HTML + Tax Invoice attachment via SMTP TLS/SSL or Local Outbox (.eml)</div>
+              </div>
+              <span id="email-cfg-mode-badge" class="badge" style="background:#e0f2fe;color:#0284c7;font-weight:700;">OUTBOX SANDBOX</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Delivery Transport</label>
+                <select id="email-cfg-mode" class="form-input form-select" style="font-size:12px;">
+                  <option value="outbox_sandbox">Local Outbox (.eml Audit)</option>
+                  <option value="smtp">Live SMTP Server (TLS / SSL)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Sender From Email</label>
+                <input id="email-cfg-from" class="form-input" placeholder="billing@grocerypro.in" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">SMTP Host</label>
+                <input id="email-cfg-host" class="form-input" placeholder="smtp.gmail.com" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">SMTP Port</label>
+                <input id="email-cfg-port" type="number" class="form-input" placeholder="587" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">SMTP Username</label>
+                <input id="email-cfg-user" class="form-input" placeholder="smtp user email" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">SMTP App Password</label>
+                <input id="email-cfg-pass" type="password" class="form-input" placeholder="Leave blank to keep existing" style="font-size:12px;"/>
+              </div>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px;">
+              <div style="display:flex;gap:12px;font-size:12px;">
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                  <input type="checkbox" id="email-cfg-enabled" checked/> Enabled
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                  <input type="checkbox" id="email-cfg-autosend" checked/> Auto-send on Checkout
+                </label>
+                <label style="display:flex;align-items:center;gap:4px;cursor:pointer;">
+                  <input type="checkbox" id="email-cfg-tls" checked/> STARTTLS
+                </label>
+              </div>
+              <button class="btn btn-primary btn-sm" onclick="saveEmailConfig()">Save Email Settings</button>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed #e2e8f0;">
+              <input id="email-test-recipient" class="form-input" placeholder="Test recipient email (e.g. owner@store.in)" style="flex:1;font-size:12px;"/>
+              <button class="btn btn-secondary btn-sm" onclick="sendTestInvoiceEmail()">Send Test Invoice Email</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Audit Ledgers: UPI Transactions & Email Logs -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:0 var(--space-lg) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+            <div style="background:#f8fafc;padding:10px 12px;font-size:12px;font-weight:800;border-bottom:1px solid #e2e8f0;">Recent UPI Gateway Transactions</div>
+            <div style="max-height:240px;overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Order Ref</th>
+                    <th>Provider</th>
+                    <th style="text-align:right;">Amount</th>
+                    <th>UTR / Invoice</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="upi-txns-body">
+                  <tr><td colspan="5" style="text-align:center;padding:18px;color:var(--outline);">No UPI gateway transactions yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;">
+            <div style="background:#f8fafc;padding:10px 12px;font-size:12px;font-weight:800;border-bottom:1px solid #e2e8f0;">Invoice Email Delivery Audit Log</div>
+            <div style="max-height:240px;overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Invoice #</th>
+                    <th>Recipient</th>
+                    <th>Mode</th>
+                    <th>Status</th>
+                    <th>Trigger / Outbox</th>
+                  </tr>
+                </thead>
+                <tbody id="email-logs-body">
+                  <tr><td colspan="5" style="text-align:center;padding:18px;color:var(--outline);">No invoice emails dispatched yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -3288,6 +3505,9 @@
               <a href="/api/invoices/${encodeURIComponent(inv.invoice_number)}/html" target="_blank" class="btn btn-ghost btn-sm" style="padding:4px 8px;font-size:11px;color:var(--primary);" title="Open printable GST tax invoice">
                 <span class="material-icons" style="font-size:14px;">open_in_new</span> Print
               </a>
+              <button class="btn btn-ghost btn-sm" onclick="emailInvoiceFromAdmin('${inv.invoice_number}')" style="padding:4px 8px;font-size:11px;color:#0284c7;" title="Email Tax Invoice to Customer">
+                <span class="material-icons" style="font-size:14px;">mail</span> Email
+              </button>
               ${canRefund ? `<button class="btn btn-ghost btn-sm" onclick="openRefundModal('${inv.invoice_number}')" style="padding:4px 8px;font-size:11px;color:#b91c1c;" title="Refund or cancel this invoice"><span class="material-icons" style="font-size:14px;">assignment_return</span> Refund</button>` : ''}
             </div>
           </td>
@@ -4528,6 +4748,238 @@
       URL.revokeObjectURL(url);
     }
 
+    /* ── Excel (.xlsx) Export, Real UPI Gateway & Email Hub Controllers ── */
+    function downloadExcelReport(reportType) {
+      const params = new URLSearchParams({ report_type: reportType || 'pnl' });
+      if (reportType === 'pnl' || reportType === 'full_financial_pack') {
+        const s = document.getElementById('pnl-start-date')?.value;
+        const e = document.getElementById('pnl-end-date')?.value;
+        if (s) params.set('start_date', s);
+        if (e) params.set('end_date', e);
+      } else if (reportType === 'product_profit') {
+        const p = document.getElementById('ppa-period')?.value;
+        const c = document.getElementById('ppa-category')?.value;
+        const q = document.getElementById('ppa-search')?.value;
+        if (p) params.set('period', p);
+        if (c) params.set('category', c);
+        if (q) params.set('search', q);
+      } else if (reportType === 'financial_report') {
+        params.set('granularity', (currentPeriodicState && currentPeriodicState.granularity) || 'daily');
+        const s = document.getElementById('pfr-start-date')?.value;
+        const e = document.getElementById('pfr-end-date')?.value;
+        if (s) params.set('start_date', s);
+        if (e) params.set('end_date', e);
+      } else if (reportType === 'expenses') {
+        const s = document.getElementById('exp-filter-start')?.value;
+        const e = document.getElementById('exp-filter-end')?.value;
+        const c = document.getElementById('exp-filter-category')?.value;
+        if (s) params.set('start_date', s);
+        if (e) params.set('end_date', e);
+        if (c) params.set('category', c);
+      } else if (reportType === 'refunds') {
+        const q = document.getElementById('ref-filter-search')?.value;
+        if (q) params.set('search', q);
+      }
+      window.location.href = `/api/admin/export/excel?${params.toString()}`;
+      showToast(`Preparing native Excel (.xlsx) download: ${reportType}`, 'success');
+    }
+
+    async function emailInvoiceFromAdmin(identifier) {
+      const email = window.prompt(`Send official Tax Invoice ${identifier} to recipient email:`);
+      if (!email) return;
+      try {
+        const res = await fetch(`/api/invoices/${encodeURIComponent(identifier)}/send-email`, {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ recipient_email: email.trim() })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message || `Email sent for ${identifier}`, 'success');
+          loadEmailLogs();
+        } else {
+          showToast(data.message || 'Email delivery failed', 'error');
+        }
+      } catch (e) {
+        showToast('Error dispatching invoice email', 'error');
+      }
+    }
+
+    async function loadUpiGatewayConfig() {
+      try {
+        const res = await fetch('/api/admin/upi/config');
+        const data = await res.json();
+        if (!data.success || !data.config) return;
+        const c = data.config;
+        if (document.getElementById('upi-cfg-provider')) document.getElementById('upi-cfg-provider').value = c.provider || 'npci_upi_direct';
+        if (document.getElementById('upi-cfg-mode')) document.getElementById('upi-cfg-mode').value = c.mode || 'sandbox';
+        if (document.getElementById('upi-cfg-vpa')) document.getElementById('upi-cfg-vpa').value = c.merchant_vpa || '';
+        if (document.getElementById('upi-cfg-mname')) document.getElementById('upi-cfg-mname').value = c.merchant_name || '';
+        if (document.getElementById('upi-cfg-key-id')) document.getElementById('upi-cfg-key-id').value = c.gateway_key_id || '';
+        if (document.getElementById('upi-cfg-enabled')) document.getElementById('upi-cfg-enabled').checked = !!c.is_enabled;
+        const badge = document.getElementById('upi-cfg-mode-badge');
+        if (badge) {
+          badge.textContent = String(c.mode || 'sandbox').toUpperCase();
+          badge.style.background = c.mode === 'live' ? '#fee2e2' : '#dcfce7';
+          badge.style.color = c.mode === 'live' ? '#b91c1c' : '#15803d';
+        }
+      } catch (e) {}
+    }
+
+    async function saveUpiGatewayConfig() {
+      const payload = {
+        provider: document.getElementById('upi-cfg-provider')?.value,
+        mode: document.getElementById('upi-cfg-mode')?.value,
+        merchant_vpa: document.getElementById('upi-cfg-vpa')?.value,
+        merchant_name: document.getElementById('upi-cfg-mname')?.value,
+        gateway_key_id: document.getElementById('upi-cfg-key-id')?.value,
+        gateway_key_secret: document.getElementById('upi-cfg-key-secret')?.value,
+        webhook_secret: document.getElementById('upi-cfg-webhook-secret')?.value,
+        is_enabled: !!document.getElementById('upi-cfg-enabled')?.checked
+      };
+      try {
+        const res = await fetch('/api/admin/upi/config', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message || 'UPI gateway config saved', 'success');
+          if (document.getElementById('upi-cfg-key-secret')) document.getElementById('upi-cfg-key-secret').value = '';
+          if (document.getElementById('upi-cfg-webhook-secret')) document.getElementById('upi-cfg-webhook-secret').value = '';
+          loadUpiGatewayConfig();
+        } else {
+          showToast(data.message || 'Failed saving UPI gateway config', 'error');
+        }
+      } catch (e) {
+        showToast('Network error saving UPI gateway config', 'error');
+      }
+    }
+
+    async function loadUpiTransactions() {
+      try {
+        const res = await fetch('/api/admin/upi/transactions?limit=30');
+        const data = await res.json();
+        const tbody = document.getElementById('upi-txns-body');
+        if (!tbody) return;
+        const rows = (data.transactions || []);
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:18px;color:var(--outline);">No UPI gateway transactions yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(t => {
+          const stColor = t.status === 'paid' ? '#15803d' : (t.status === 'refunded' ? '#b45309' : (t.status === 'failed' ? '#b91c1c' : '#0284c7'));
+          return `<tr>
+            <td style="font-family:monospace;font-size:11px;font-weight:700;">${t.order_ref}</td>
+            <td style="font-size:11px;">${t.provider}</td>
+            <td style="text-align:right;font-weight:700;">₹${Number(t.amount || 0).toFixed(2)}</td>
+            <td style="font-size:11px;">${t.utr_number ? 'UTR: ' + t.utr_number : '—'}${t.invoice_number ? '<br><span style="color:var(--primary);">' + t.invoice_number + '</span>' : ''}</td>
+            <td><span class="badge" style="color:${stColor};font-weight:700;">${String(t.status || '').toUpperCase()}</span></td>
+          </tr>`;
+        }).join('');
+      } catch (e) {}
+    }
+
+    async function loadEmailConfig() {
+      try {
+        const res = await fetch('/api/admin/email/config');
+        const data = await res.json();
+        if (!data.success || !data.config) return;
+        const c = data.config;
+        if (document.getElementById('email-cfg-mode')) document.getElementById('email-cfg-mode').value = c.delivery_mode || 'outbox_sandbox';
+        if (document.getElementById('email-cfg-from')) document.getElementById('email-cfg-from').value = c.from_email || '';
+        if (document.getElementById('email-cfg-host')) document.getElementById('email-cfg-host').value = c.smtp_host || '';
+        if (document.getElementById('email-cfg-port')) document.getElementById('email-cfg-port').value = c.smtp_port || 587;
+        if (document.getElementById('email-cfg-user')) document.getElementById('email-cfg-user').value = c.smtp_username || '';
+        if (document.getElementById('email-cfg-enabled')) document.getElementById('email-cfg-enabled').checked = !!c.is_enabled;
+        if (document.getElementById('email-cfg-autosend')) document.getElementById('email-cfg-autosend').checked = !!c.auto_send_on_checkout;
+        if (document.getElementById('email-cfg-tls')) document.getElementById('email-cfg-tls').checked = !!c.use_tls;
+        const badge = document.getElementById('email-cfg-mode-badge');
+        if (badge) {
+          badge.textContent = c.delivery_mode === 'smtp' ? 'SMTP LIVE' : 'OUTBOX SANDBOX';
+          badge.style.background = c.delivery_mode === 'smtp' ? '#dcfce7' : '#e0f2fe';
+          badge.style.color = c.delivery_mode === 'smtp' ? '#15803d' : '#0284c7';
+        }
+      } catch (e) {}
+    }
+
+    async function saveEmailConfig() {
+      const payload = {
+        delivery_mode: document.getElementById('email-cfg-mode')?.value,
+        from_email: document.getElementById('email-cfg-from')?.value,
+        smtp_host: document.getElementById('email-cfg-host')?.value,
+        smtp_port: document.getElementById('email-cfg-port')?.value,
+        smtp_username: document.getElementById('email-cfg-user')?.value,
+        smtp_password: document.getElementById('email-cfg-pass')?.value,
+        is_enabled: !!document.getElementById('email-cfg-enabled')?.checked,
+        auto_send_on_checkout: !!document.getElementById('email-cfg-autosend')?.checked,
+        use_tls: !!document.getElementById('email-cfg-tls')?.checked
+      };
+      try {
+        const res = await fetch('/api/admin/email/config', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message || 'Email delivery settings saved', 'success');
+          if (document.getElementById('email-cfg-pass')) document.getElementById('email-cfg-pass').value = '';
+          loadEmailConfig();
+        } else {
+          showToast(data.message || 'Failed saving email settings', 'error');
+        }
+      } catch (e) {
+        showToast('Network error saving email config', 'error');
+      }
+    }
+
+    async function sendTestInvoiceEmail() {
+      const email = (document.getElementById('email-test-recipient')?.value || '').trim();
+      try {
+        const res = await fetch('/api/admin/email/test', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ recipient_email: email || undefined })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message || 'Test invoice email sent!', 'success');
+          loadEmailLogs();
+        } else {
+          showToast(data.message || 'Test email failed', 'error');
+          loadEmailLogs();
+        }
+      } catch (e) {
+        showToast('Error sending test email', 'error');
+      }
+    }
+
+    async function loadEmailLogs() {
+      try {
+        const res = await fetch('/api/admin/email/logs?limit=30');
+        const data = await res.json();
+        const tbody = document.getElementById('email-logs-body');
+        if (!tbody) return;
+        const rows = (data.logs || []);
+        if (!rows.length) {
+          tbody.innerHTML = '<tr><td colspan="5" style="text-align:center;padding:18px;color:var(--outline);">No invoice emails dispatched yet.</td></tr>';
+          return;
+        }
+        tbody.innerHTML = rows.map(l => {
+          const stColor = l.status === 'sent' ? '#15803d' : (l.status === 'failed' ? '#b91c1c' : '#0284c7');
+          return `<tr>
+            <td style="font-family:monospace;font-size:11px;font-weight:700;">${l.invoice_number || '—'}</td>
+            <td style="font-size:11px;">${l.recipient_email}</td>
+            <td style="font-size:11px;">${l.delivery_mode}</td>
+            <td><span class="badge" style="color:${stColor};font-weight:700;">${String(l.status || '').toUpperCase()}</span></td>
+            <td style="font-size:10.5px;color:var(--outline);">${l.triggered_by}${l.outbox_file ? '<br>' + l.outbox_file : ''}</td>
+          </tr>`;
+        }).join('');
+      } catch (e) {}
+    }
+
     /* ── Init ── */
     loadItems();
     loadDashboard();
@@ -4543,6 +4995,10 @@
     loadPeriodicFinancialReport();
     loadExpenseManagement();
     loadRefunds();
+    loadUpiGatewayConfig();
+    loadUpiTransactions();
+    loadEmailConfig();
+    loadEmailLogs();
   </script>
 
   <style>

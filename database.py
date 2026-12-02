@@ -6,12 +6,22 @@ database managed via SQLAlchemy ORM. Includes automatic backward-compatible
 migration for existing CSV records.
 """
 
+import base64
 import csv
+import hashlib
+import hmac
 import importlib.util
 import json
 import os
 import re
+import secrets
+import smtplib
+import ssl
 import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from email.message import EmailMessage
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from contextlib import contextmanager
 from datetime import date, datetime, timedelta, timezone
@@ -104,6 +114,7 @@ def quantize_money(val) -> Decimal:
 # ── Paths & Configuration ───────────────────────────────────────────
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 DATA_DIR = os.path.join(BASE_DIR, "data")
+OUTBOX_DIR = os.path.join(DATA_DIR, "outbox")
 DB_PATH = os.path.join(DATA_DIR, "store.db")
 DATABASE_URL = os.environ.get("DATABASE_URL", f"sqlite:///{DB_PATH}")
 
@@ -806,6 +817,169 @@ class RefundRecord(Base):
         }
 
 
+class PaymentGatewayConfig(Base):
+    """Persistent UPI & online payment gateway settings (NPCI Direct, Razorpay, Cashfree, PhonePe)."""
+    __tablename__ = "payment_gateway_settings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    provider = Column(String(40), nullable=False, default="npci_upi_direct")
+    mode = Column(String(20), nullable=False, default="sandbox")  # sandbox | live
+    merchant_vpa = Column(String(120), nullable=False, default="grocerypro@okaxis")
+    merchant_name = Column(String(150), nullable=False, default="GroceryPro Enterprise Pvt Ltd")
+    merchant_code = Column(String(20), nullable=False, default="5411")
+    gateway_key_id = Column(String(120), nullable=True)
+    gateway_key_secret = Column(String(200), nullable=True)
+    webhook_secret = Column(String(200), nullable=True)
+    is_enabled = Column(Integer, nullable=False, default=1)
+    auto_verify_utr = Column(Integer, nullable=False, default=1)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self, include_secrets=False):
+        key_secret = self.gateway_key_secret or ""
+        wh_secret = self.webhook_secret or ""
+        return {
+            "provider": self.provider or "npci_upi_direct",
+            "mode": self.mode or "sandbox",
+            "merchant_vpa": self.merchant_vpa or "grocerypro@okaxis",
+            "merchant_name": self.merchant_name or "GroceryPro Enterprise Pvt Ltd",
+            "merchant_code": self.merchant_code or "5411",
+            "gateway_key_id": self.gateway_key_id or "",
+            "gateway_key_secret": key_secret if include_secrets else ("••••••••" if key_secret else ""),
+            "has_key_secret": bool(key_secret),
+            "webhook_secret": wh_secret if include_secrets else ("••••••••" if wh_secret else ""),
+            "has_webhook_secret": bool(wh_secret),
+            "is_enabled": bool(self.is_enabled),
+            "auto_verify_utr": bool(self.auto_verify_utr),
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else "",
+        }
+
+
+class UpiTransaction(Base):
+    """Persistent ledger of UPI payment intents, gateway orders, HMAC verification, and UTR settlements."""
+    __tablename__ = "upi_transactions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    order_ref = Column(String(64), nullable=False, unique=True, index=True)
+    provider = Column(String(40), nullable=False, default="npci_upi_direct")
+    gateway_order_id = Column(String(100), nullable=True)
+    gateway_payment_id = Column(String(100), nullable=True)
+    utr_number = Column(String(64), nullable=True)
+    payer_vpa = Column(String(120), nullable=True)
+    payee_vpa = Column(String(120), nullable=False)
+    amount = Column(Numeric(12, 2), nullable=False)
+    amount_paise = Column(Integer, nullable=False)
+    currency = Column(String(10), nullable=False, default="INR")
+    upi_uri = Column(Text, nullable=False)
+    signature = Column(String(128), nullable=True)
+    status = Column(String(30), nullable=False, default="created")  # created | paid | failed | refunded
+    session_id = Column(String(64), nullable=True)
+    customer_id = Column(Integer, nullable=True)
+    invoice_number = Column(String(60), nullable=True, index=True)
+    raw_response_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    paid_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        amt_dec = to_decimal(self.amount)
+        return {
+            "id": self.id,
+            "order_ref": self.order_ref,
+            "provider": self.provider,
+            "gateway_order_id": self.gateway_order_id or "",
+            "gateway_payment_id": self.gateway_payment_id or "",
+            "utr_number": self.utr_number or "",
+            "payer_vpa": self.payer_vpa or "",
+            "payee_vpa": self.payee_vpa,
+            "amount": float(amt_dec),
+            "amount_paise": int(self.amount_paise or to_paise(amt_dec)),
+            "amount_decimal": str(amt_dec),
+            "currency": self.currency or "INR",
+            "upi_uri": self.upi_uri,
+            "status": self.status,
+            "session_id": self.session_id or "",
+            "customer_id": self.customer_id,
+            "invoice_number": self.invoice_number or "",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+            "paid_at": self.paid_at.strftime("%Y-%m-%d %H:%M:%S") if self.paid_at else "",
+        }
+
+
+class EmailConfig(Base):
+    """Persistent SMTP & Automated Invoice Email Delivery configuration."""
+    __tablename__ = "email_settings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    delivery_mode = Column(String(30), nullable=False, default="outbox_sandbox")  # outbox_sandbox | smtp
+    is_enabled = Column(Integer, nullable=False, default=1)
+    auto_send_on_checkout = Column(Integer, nullable=False, default=1)
+    smtp_host = Column(String(150), nullable=False, default="smtp.gmail.com")
+    smtp_port = Column(Integer, nullable=False, default=587)
+    smtp_username = Column(String(150), nullable=True)
+    smtp_password = Column(String(200), nullable=True)
+    use_tls = Column(Integer, nullable=False, default=1)
+    use_ssl = Column(Integer, nullable=False, default=0)
+    from_name = Column(String(120), nullable=False, default="GroceryPro Billing")
+    from_email = Column(String(150), nullable=False, default="billing@grocerypro.in")
+    reply_to = Column(String(150), nullable=True)
+    cc_admin_email = Column(String(150), nullable=True)
+    subject_template = Column(String(200), nullable=False, default="Tax Invoice {invoice_number} — {store_name}")
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self, include_secret=False):
+        pwd = self.smtp_password or ""
+        return {
+            "delivery_mode": self.delivery_mode or "outbox_sandbox",
+            "is_enabled": bool(self.is_enabled),
+            "auto_send_on_checkout": bool(self.auto_send_on_checkout),
+            "smtp_host": self.smtp_host or "smtp.gmail.com",
+            "smtp_port": int(self.smtp_port or 587),
+            "smtp_username": self.smtp_username or "",
+            "smtp_password": pwd if include_secret else ("••••••••" if pwd else ""),
+            "has_smtp_password": bool(pwd),
+            "use_tls": bool(self.use_tls),
+            "use_ssl": bool(self.use_ssl),
+            "from_name": self.from_name or "GroceryPro Billing",
+            "from_email": self.from_email or "billing@grocerypro.in",
+            "reply_to": self.reply_to or "",
+            "cc_admin_email": self.cc_admin_email or "",
+            "subject_template": self.subject_template or "Tax Invoice {invoice_number} — {store_name}",
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else "",
+        }
+
+
+class EmailDeliveryLog(Base):
+    """Audit trail of automated & manual invoice email dispatches."""
+    __tablename__ = "email_delivery_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    invoice_number = Column(String(60), nullable=True, index=True)
+    recipient_email = Column(String(150), nullable=False)
+    subject = Column(String(255), nullable=False)
+    delivery_mode = Column(String(30), nullable=False, default="outbox_sandbox")
+    status = Column(String(30), nullable=False, default="simulated_outbox")  # sent | simulated_outbox | failed
+    outbox_file = Column(String(255), nullable=True)
+    message_id = Column(String(150), nullable=True)
+    triggered_by = Column(String(40), nullable=False, default="manual")
+    error_message = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "invoice_number": self.invoice_number or "",
+            "recipient_email": self.recipient_email,
+            "subject": self.subject,
+            "delivery_mode": self.delivery_mode,
+            "status": self.status,
+            "outbox_file": self.outbox_file or "",
+            "message_id": self.message_id or "",
+            "triggered_by": self.triggered_by or "manual",
+            "error_message": self.error_message or "",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -998,6 +1172,22 @@ def _migration_008_expense_and_refund_tables(conn):
             pass
 
 
+def _migration_009_gateway_email_export(conn):
+    """Add UPI payment gateway config/transactions and automated invoice email settings/logs."""
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS ix_upi_transactions_order_ref ON upi_transactions(order_ref);",
+        "CREATE INDEX IF NOT EXISTS ix_upi_transactions_invoice_number ON upi_transactions(invoice_number);",
+        "CREATE INDEX IF NOT EXISTS ix_upi_transactions_status ON upi_transactions(status);",
+        "CREATE INDEX IF NOT EXISTS ix_email_delivery_logs_invoice ON email_delivery_logs(invoice_number);",
+        "CREATE INDEX IF NOT EXISTS ix_email_delivery_logs_status ON email_delivery_logs(status);",
+    ]:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+    os.makedirs(OUTBOX_DIR, exist_ok=True)
+
+
 AVAILABLE_MIGRATIONS = [
     (1, "001_core_schema", _migration_001_core_schema),
     (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
@@ -1007,6 +1197,7 @@ AVAILABLE_MIGRATIONS = [
     (6, "006_financial_indexes", _migration_006_financial_indexes),
     (7, "007_pnl_and_expenses", _migration_007_pnl_and_expenses),
     (8, "008_expense_and_refund_tables", _migration_008_expense_and_refund_tables),
+    (9, "009_gateway_email_export", _migration_009_gateway_email_export),
 ]
 
 
@@ -1094,6 +1285,7 @@ def init_db():
     execute all versioned migrations, and migrate CSV data if present.
     """
     os.makedirs(DATA_DIR, exist_ok=True)
+    os.makedirs(OUTBOX_DIR, exist_ok=True)
     Base.metadata.create_all(bind=engine)
     run_migrations(engine)
 
@@ -2078,7 +2270,8 @@ def release_stock_and_clear_cart(session_id=None, customer_id=None):
 def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
                     customer_id=None, customer_name=None, customer_email=None,
                     customer_gstin=None, customer_address=None, customer_state=None,
-                    customer_state_code=None, company_name=None):
+                    customer_state_code=None, company_name=None,
+                    upi_order_ref=None, utr_number=None):
     """
     Executes checkout as a single atomic ACID transaction:
     1. Validates and locks all cart items
@@ -2229,6 +2422,20 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
         actual_tender = tender_val if (clean_payment == "Cash" and tender_val > Decimal("0.00")) else final_due
         change_due = max(Decimal("0.00"), actual_tender - final_due) if clean_payment == "Cash" else Decimal("0.00")
         sold_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+        # Validate & reserve linked UPI Gateway transaction if upi_order_ref is supplied
+        upi_txn = None
+        if clean_payment == "UPI" and upi_order_ref:
+            clean_ref = str(upi_order_ref).strip()
+            upi_txn = db.query(UpiTransaction).filter(UpiTransaction.order_ref == clean_ref).with_for_update().first()
+            if not upi_txn:
+                return {"success": False, "message": f"UPI transaction '{clean_ref}' not found.", "status": 404}
+            if upi_txn.status != "paid":
+                return {"success": False, "message": f"UPI payment '{clean_ref}' is not yet verified (status: {upi_txn.status}).", "status": 400}
+            if upi_txn.invoice_number:
+                return {"success": False, "message": f"UPI transaction '{clean_ref}' has already been settled to invoice {upi_txn.invoice_number}.", "status": 409}
+            if abs(int(upi_txn.amount_paise or 0) - to_paise(final_due)) > 1:
+                return {"success": False, "message": f"UPI paid amount (₹{float(to_decimal(upi_txn.amount)):.2f}) does not match invoice due (₹{float(final_due):.2f}).", "status": 400}
 
         # Generate consecutive sequential GST invoice number
         now_dt = datetime.now(timezone.utc)
@@ -2438,6 +2645,13 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
         for it in cart_rows:
             db.delete(it)
 
+        # Finalize UPI transaction linkage if present
+        if upi_txn:
+            upi_txn.invoice_number = invoice.invoice_number
+            if utr_number and not upi_txn.utr_number:
+                upi_txn.utr_number = str(utr_number).strip()[:64]
+            upi_txn.updated_at = now_dt
+
         return {
             "success": True,
             "invoice_number": invoice.invoice_number,
@@ -2477,12 +2691,13 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
             "expiry_alerts": expiry_alerts,
             "gst_config": gst_config.to_dict(),
             "invoice": invoice.to_dict(),
+            "upi_transaction": upi_txn.to_dict() if upi_txn else None,
             "customer": {
                 "id": customer_id,
                 "name": customer_name,
                 "email": customer_email,
                 "gstin": clean_gstin
-            } if customer_id else None,
+            } if (customer_id or customer_email) else None,
             "status": 200
         }
 
@@ -4160,6 +4375,15 @@ def process_invoice_refund_or_cancel(
         else:
             invoice.refund_status = "partial_refund"
 
+        if invoice.status in ("cancelled", "refunded"):
+            linked_upi = db.query(UpiTransaction).filter(
+                UpiTransaction.invoice_number == invoice.invoice_number,
+                UpiTransaction.status == "paid",
+            ).all()
+            for utx in linked_upi:
+                utx.status = "refunded"
+                utx.updated_at = now_dt
+
         clean_method = str(refund_method or invoice.payment_method or "Cash").strip()
         if clean_method == "Original Mode":
             clean_method = invoice.payment_method or "Cash"
@@ -5012,6 +5236,1059 @@ def write_off_product_batch(batch_id, qty=None, reason="Expired or damaged batch
             "batch": batch.to_dict(),
             "product": prod.to_dict() if prod else None
         }
+
+
+# ── Real UPI Payment Gateway Engine ──────────────────────────────────
+UPI_PROVIDERS = (
+    {"id": "npci_upi_direct", "name": "NPCI UPI Direct (Merchant VPA + UTR/HMAC)"},
+    {"id": "razorpay_upi", "name": "Razorpay UPI Gateway (Orders + HMAC-SHA256)"},
+    {"id": "cashfree_upi", "name": "Cashfree Payments UPI (Intent + Webhook)"},
+    {"id": "phonepe_pg", "name": "PhonePe Business PG (QR + Callback)"},
+)
+
+
+def _ensure_upi_config(db):
+    cfg = db.query(PaymentGatewayConfig).first()
+    if not cfg:
+        cfg = PaymentGatewayConfig()
+        db.add(cfg)
+        db.flush()
+    return cfg
+
+
+def get_upi_gateway_config(include_secrets=False):
+    """Retrieve persistent UPI payment gateway configuration."""
+    with get_db() as db:
+        cfg = _ensure_upi_config(db)
+        return {
+            "success": True,
+            "config": cfg.to_dict(include_secrets=include_secrets),
+            "providers": list(UPI_PROVIDERS),
+        }
+
+
+def update_upi_gateway_config(data):
+    """Update persistent UPI payment gateway settings safely."""
+    valid_provider_ids = {p["id"] for p in UPI_PROVIDERS}
+    with get_db() as db:
+        cfg = _ensure_upi_config(db)
+        if "provider" in data and data["provider"]:
+            prov = str(data["provider"]).strip()
+            if prov not in valid_provider_ids:
+                return {"success": False, "message": f"Unsupported UPI provider '{prov}'.", "status": 400}
+            cfg.provider = prov
+        if "mode" in data and data["mode"]:
+            mode = str(data["mode"]).strip().lower()
+            if mode not in ("sandbox", "live"):
+                return {"success": False, "message": "Mode must be 'sandbox' or 'live'.", "status": 400}
+            cfg.mode = mode
+        if "merchant_vpa" in data:
+            vpa = str(data.get("merchant_vpa") or "").strip()
+            if not vpa or "@" not in vpa:
+                return {"success": False, "message": "Valid merchant UPI VPA (e.g. store@okaxis) is required.", "status": 400}
+            cfg.merchant_vpa = vpa[:120]
+        if "merchant_name" in data and str(data.get("merchant_name") or "").strip():
+            cfg.merchant_name = str(data["merchant_name"]).strip()[:150]
+        if "merchant_code" in data and str(data.get("merchant_code") or "").strip():
+            cfg.merchant_code = str(data["merchant_code"]).strip()[:20]
+        if "gateway_key_id" in data:
+            cfg.gateway_key_id = str(data.get("gateway_key_id") or "").strip()[:120] or None
+        if "gateway_key_secret" in data:
+            val = str(data.get("gateway_key_secret") or "").strip()
+            if val and not val.startswith("••••"):
+                cfg.gateway_key_secret = val[:200]
+        if "webhook_secret" in data:
+            val = str(data.get("webhook_secret") or "").strip()
+            if val and not val.startswith("••••"):
+                cfg.webhook_secret = val[:200]
+        if "is_enabled" in data:
+            cfg.is_enabled = 1 if data["is_enabled"] else 0
+        if "auto_verify_utr" in data:
+            cfg.auto_verify_utr = 1 if data["auto_verify_utr"] else 0
+        cfg.updated_at = datetime.now(timezone.utc)
+        db.flush()
+        return {
+            "success": True,
+            "message": f"UPI gateway settings updated ({cfg.provider} / {cfg.mode}).",
+            "config": cfg.to_dict(include_secrets=False),
+        }
+
+
+def _build_npci_upi_uri(payee_vpa, merchant_name, merchant_code, order_ref, amount_dec, note="GroceryPro POS"):
+    q_pa = urllib.parse.quote(str(payee_vpa or "grocerypro@okaxis"), safe="@")
+    q_pn = urllib.parse.quote(str(merchant_name or "GroceryPro"), safe="")
+    q_mc = urllib.parse.quote(str(merchant_code or "5411"), safe="")
+    q_tr = urllib.parse.quote(str(order_ref), safe="")
+    q_tn = urllib.parse.quote(str(note or f"Order {order_ref}"), safe="")
+    amt_str = f"{to_decimal(amount_dec):.2f}"
+    return f"upi://pay?pa={q_pa}&pn={q_pn}&mc={q_mc}&tr={q_tr}&tn={q_tn}&am={amt_str}&cu=INR"
+
+
+def _compute_upi_hmac(secret, order_id, payment_id):
+    msg = f"{order_id}|{payment_id}".encode("utf-8")
+    return hmac.new(str(secret).encode("utf-8"), msg, hashlib.sha256).hexdigest()
+
+
+def create_upi_payment_intent(session_id=None, customer_id=None, amount=None, payer_vpa=None, description=None):
+    """
+    Create a persistent UPI payment intent/order with NPCI deep-link URI.
+    When provider='razorpay_upi' and mode='live' with credentials, creates an authentic
+    Razorpay Orders API order over HTTPS; otherwise issues a signed gateway/NPCI intent.
+    """
+    with get_db() as db:
+        cfg = _ensure_upi_config(db)
+        if not cfg.is_enabled:
+            return {"success": False, "message": "UPI Payment Gateway is disabled in Admin Settings.", "status": 400}
+
+        if amount is not None and str(amount).strip() != "":
+            amount_dec = to_decimal(amount)
+        else:
+            # Compute live due directly from active cart using atomic_checkout tax rules
+            gst_config = db.query(GSTConfig).first() or GSTConfig()
+            query = db.query(CartItem)
+            if customer_id:
+                cart_rows = query.filter(CartItem.customer_id == int(customer_id)).all()
+                if not cart_rows and session_id:
+                    cart_rows = db.query(CartItem).filter(
+                        CartItem.session_id == str(session_id),
+                        CartItem.customer_id.is_(None),
+                    ).all()
+            elif session_id:
+                cart_rows = query.filter(
+                    CartItem.session_id == str(session_id),
+                    CartItem.customer_id.is_(None),
+                ).all()
+            else:
+                cart_rows = []
+            if not cart_rows:
+                return {"success": False, "message": "Cart is empty. Add items before initiating UPI payment.", "status": 400}
+
+            total_due = Decimal("0.00")
+            total_tax = Decimal("0.00")
+            gst_bps = int(os.environ.get("GST_RATE_BPS", "0"))
+            for it in cart_rows:
+                prod = db.query(Product).filter(Product.name == it.item_name).first()
+                if not prod or not prod.is_active:
+                    return {"success": False, "message": f"Product '{it.item_name}' is unavailable.", "status": 400}
+                unit_p = to_decimal(prod.price)
+                rate = to_decimal(prod.gst_rate if prod.gst_rate is not None else gst_config.default_gst_rate)
+                if gst_bps > 0:
+                    rate = (Decimal(gst_bps) / Decimal(100)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                qty_d = Decimal(int(it.qty or 0))
+                if gst_config.tax_mode == "inclusive":
+                    line_tot = (qty_d * unit_p).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                    taxable = (line_tot / (Decimal(1) + rate / Decimal(100))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                    line_tax = line_tot - taxable
+                else:
+                    taxable = (qty_d * unit_p).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                    line_tax = (taxable * (rate / Decimal(100))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                    line_tot = taxable + line_tax
+                total_due += line_tot
+                total_tax += line_tax
+            amount_dec = (total_due + total_tax) if (gst_bps > 0 and gst_config.tax_mode == "exclusive") else total_due
+
+        if amount_dec <= Decimal("0.00"):
+            return {"success": False, "message": "Payment amount must be greater than ₹0.00.", "status": 400}
+
+        paise = to_paise(amount_dec)
+        now_dt = datetime.now(timezone.utc)
+        order_ref = f"UPI-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}"
+        note = str(description or f"GroceryPro Order {order_ref}")[:80]
+        upi_uri = _build_npci_upi_uri(cfg.merchant_vpa, cfg.merchant_name, cfg.merchant_code, order_ref, amount_dec, note=note)
+
+        gateway_order_id = f"ord_{secrets.token_hex(8)}"
+        raw_resp = {"provider": cfg.provider, "mode": cfg.mode, "order_ref": order_ref, "amount_paise": paise}
+
+        # Live Razorpay Orders API integration via stdlib urllib + HTTP Basic Auth
+        if cfg.provider == "razorpay_upi" and cfg.mode == "live":
+            if not cfg.gateway_key_id or not cfg.gateway_key_secret:
+                return {"success": False, "message": "Razorpay live mode requires Key ID and Key Secret in Admin Settings.", "status": 400}
+            creds = base64.b64encode(f"{cfg.gateway_key_id}:{cfg.gateway_key_secret}".encode("utf-8")).decode("ascii")
+            payload = json.dumps({
+                "amount": paise,
+                "currency": "INR",
+                "receipt": order_ref[:40],
+                "notes": {"merchant_vpa": cfg.merchant_vpa, "source": "GroceryPro"},
+            }).encode("utf-8")
+            req = urllib.request.Request(
+                "https://api.razorpay.com/v1/orders",
+                data=payload,
+                headers={
+                    "Authorization": f"Basic {creds}",
+                    "Content-Type": "application/json",
+                },
+                method="POST",
+            )
+            try:
+                with urllib.request.urlopen(req, timeout=12) as resp:
+                    rzp_data = json.loads(resp.read().decode("utf-8"))
+                    gateway_order_id = rzp_data.get("id") or gateway_order_id
+                    raw_resp["gateway_response"] = rzp_data
+            except urllib.error.HTTPError as exc:
+                err_body = exc.read().decode("utf-8", errors="replace")
+                return {"success": False, "message": f"Razorpay API rejected order ({exc.code}): {err_body[:200]}", "status": 502}
+            except Exception as exc:
+                return {"success": False, "message": f"Unable to reach Razorpay live API: {exc}", "status": 502}
+
+        txn = UpiTransaction(
+            order_ref=order_ref,
+            provider=cfg.provider,
+            gateway_order_id=gateway_order_id,
+            payer_vpa=str(payer_vpa or "").strip()[:120] or None,
+            payee_vpa=cfg.merchant_vpa,
+            amount=amount_dec,
+            amount_paise=paise,
+            currency="INR",
+            upi_uri=upi_uri,
+            status="created",
+            session_id=str(session_id)[:64] if session_id else None,
+            customer_id=int(customer_id) if customer_id else None,
+            raw_response_json=json.dumps(raw_resp),
+        )
+        db.add(txn)
+        db.flush()
+
+        return {
+            "success": True,
+            "message": f"UPI payment intent {order_ref} created for ₹{float(amount_dec):.2f}.",
+            "transaction": txn.to_dict(),
+            "upi_uri": upi_uri,
+            "mode": cfg.mode,
+            "provider": cfg.provider,
+            "key_id": cfg.gateway_key_id or "",
+        }
+
+
+def verify_upi_payment(order_ref, payment_id=None, signature=None, utr_number=None, payer_vpa=None, approve_sandbox=False):
+    """
+    Verify & settle a UPI payment using either:
+    1. Cryptographic HMAC-SHA256 gateway signature (gateway_order_id|payment_id or order_ref|payment_id)
+    2. 10-24 character NPCI Bank UTR / RRN reference number (when auto_verify_utr or sandbox)
+    3. Explicit sandbox confirmation when gateway mode='sandbox'
+    """
+    clean_ref = str(order_ref or "").strip()
+    if not clean_ref:
+        return {"success": False, "message": "UPI order reference is required.", "status": 400}
+
+    with get_db() as db:
+        cfg = _ensure_upi_config(db)
+        txn = db.query(UpiTransaction).filter(UpiTransaction.order_ref == clean_ref).with_for_update().first()
+        if not txn:
+            return {"success": False, "message": f"UPI transaction '{clean_ref}' not found.", "status": 404}
+        if txn.status == "paid":
+            return {"success": True, "already_verified": True, "message": "UPI payment already verified.", "transaction": txn.to_dict()}
+
+        clean_pid = str(payment_id or "").strip()
+        clean_sig = str(signature or "").strip()
+        clean_utr = str(utr_number or "").strip()
+        verified_by = None
+
+        if clean_sig:
+            secret = cfg.gateway_key_secret or cfg.webhook_secret or "grocerypro_sandbox_hmac"
+            pid_for_sig = clean_pid or txn.gateway_payment_id or f"pay_{clean_ref}"
+            exp_gw = _compute_upi_hmac(secret, txn.gateway_order_id or clean_ref, pid_for_sig)
+            exp_ref = _compute_upi_hmac(secret, clean_ref, pid_for_sig)
+            if not (hmac.compare_digest(clean_sig, exp_gw) or hmac.compare_digest(clean_sig, exp_ref)):
+                return {"success": False, "message": "UPI HMAC-SHA256 signature verification failed.", "status": 400}
+            verified_by = "hmac_signature"
+            if not clean_pid:
+                clean_pid = pid_for_sig
+        elif clean_utr:
+            if not re.match(r"^[A-Za-z0-9]{10,24}$", clean_utr):
+                return {"success": False, "message": "Invalid NPCI UTR / RRN format (expected 10-24 alphanumeric characters).", "status": 400}
+            if cfg.mode == "live" and not cfg.auto_verify_utr:
+                return {"success": False, "message": "Live mode requires HMAC gateway signature verification.", "status": 400}
+            verified_by = "utr_reference"
+            if not clean_pid:
+                clean_pid = f"upi_{clean_utr[-10:].lower()}"
+        elif approve_sandbox:
+            if cfg.mode != "sandbox":
+                return {"success": False, "message": "Sandbox instant confirmation is disabled when gateway is in Live mode.", "status": 400}
+            verified_by = "sandbox_simulator"
+            clean_pid = clean_pid or f"pay_{secrets.token_hex(7)}"
+            clean_utr = f"4{int(datetime.now(timezone.utc).timestamp()) % 100000000000:011d}"
+        else:
+            return {"success": False, "message": "Provide gateway HMAC signature or 12-digit Bank UTR reference to verify UPI payment.", "status": 400}
+
+        now_dt = datetime.now(timezone.utc)
+        txn.status = "paid"
+        txn.paid_at = now_dt
+        txn.updated_at = now_dt
+        if clean_pid:
+            txn.gateway_payment_id = clean_pid[:100]
+        if clean_utr:
+            txn.utr_number = clean_utr[:64]
+        if clean_sig:
+            txn.signature = clean_sig[:128]
+        if payer_vpa:
+            txn.payer_vpa = str(payer_vpa).strip()[:120]
+
+        try:
+            raw_obj = json.loads(txn.raw_response_json or "{}")
+        except Exception:
+            raw_obj = {}
+        raw_obj["verified_by"] = verified_by
+        raw_obj["verified_at"] = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+        txn.raw_response_json = json.dumps(raw_obj)
+        db.flush()
+
+        return {
+            "success": True,
+            "verified_by": verified_by,
+            "message": f"UPI payment {txn.order_ref} verified ({verified_by}).",
+            "transaction": txn.to_dict(),
+        }
+
+
+def handle_upi_webhook(payload_dict, raw_body=None, header_signature=None):
+    """Process asynchronous payment gateway webhooks with optional HMAC-SHA256 verification."""
+    data = payload_dict if isinstance(payload_dict, dict) else {}
+    with get_db() as db:
+        cfg = _ensure_upi_config(db)
+        if cfg.webhook_secret and (header_signature is not None or cfg.mode == "live"):
+            body_bytes = raw_body if isinstance(raw_body, (bytes, bytearray)) else json.dumps(data, separators=(",", ":")).encode("utf-8")
+            expected = hmac.new(cfg.webhook_secret.encode("utf-8"), body_bytes, hashlib.sha256).hexdigest()
+            sig = str(header_signature or "").strip()
+            if not sig or not hmac.compare_digest(sig, expected):
+                return {"success": False, "message": "Invalid webhook HMAC signature.", "status": 401}
+
+        order_ref = str(data.get("order_ref") or "").strip()
+        gw_order_id = str(data.get("gateway_order_id") or data.get("order_id") or "").strip()
+        txn = None
+        if order_ref:
+            txn = db.query(UpiTransaction).filter(UpiTransaction.order_ref == order_ref).with_for_update().first()
+        if not txn and gw_order_id:
+            txn = db.query(UpiTransaction).filter(UpiTransaction.gateway_order_id == gw_order_id).with_for_update().first()
+        if not txn:
+            return {"success": False, "message": "Matching UPI transaction not found for webhook.", "status": 404}
+
+        event = str(data.get("event") or data.get("status") or "payment.captured").strip().lower()
+        now_dt = datetime.now(timezone.utc)
+        if event in ("payment.captured", "order.paid", "payment_success", "paid", "success"):
+            txn.status = "paid"
+            txn.paid_at = txn.paid_at or now_dt
+            if data.get("payment_id") or data.get("gateway_payment_id"):
+                txn.gateway_payment_id = str(data.get("payment_id") or data.get("gateway_payment_id"))[:100]
+            if data.get("utr_number") or data.get("utr"):
+                txn.utr_number = str(data.get("utr_number") or data.get("utr"))[:64]
+            if data.get("payer_vpa"):
+                txn.payer_vpa = str(data["payer_vpa"])[:120]
+        elif event in ("payment.failed", "failed", "payment_failed"):
+            if txn.status != "paid":
+                txn.status = "failed"
+        txn.updated_at = now_dt
+        txn.raw_response_json = json.dumps({"webhook_event": event, "payload": data})[:4000]
+        db.flush()
+
+        return {
+            "success": True,
+            "message": f"Webhook processed for {txn.order_ref} -> {txn.status}.",
+            "transaction": txn.to_dict(),
+        }
+
+
+def get_upi_transactions(limit=50, status=None, search=None):
+    """List UPI transactions with summary settlement metrics."""
+    with get_db() as db:
+        query = db.query(UpiTransaction)
+        if status and str(status).strip().lower() != "all":
+            query = query.filter(UpiTransaction.status == str(status).strip().lower())
+        if search:
+            q = f"%{str(search).strip()}%"
+            query = query.filter(
+                (UpiTransaction.order_ref.ilike(q)) |
+                (UpiTransaction.utr_number.ilike(q)) |
+                (UpiTransaction.invoice_number.ilike(q)) |
+                (UpiTransaction.payer_vpa.ilike(q))
+            )
+        rows = query.order_by(desc(UpiTransaction.id)).limit(min(max(int(limit or 50), 1), 300)).all()
+        items = [r.to_dict() for r in rows]
+
+        paid_total = sum((to_decimal(r["amount"]) for r in items if r["status"] == "paid"), Decimal("0.00"))
+        paid_cnt = sum(1 for r in items if r["status"] == "paid")
+        pending_cnt = sum(1 for r in items if r["status"] == "created")
+        refunded_cnt = sum(1 for r in items if r["status"] == "refunded")
+        return {
+            "success": True,
+            "transactions": items,
+            "summary": {
+                "total_count": len(items),
+                "paid_count": paid_cnt,
+                "pending_count": pending_cnt,
+                "refunded_count": refunded_cnt,
+                "paid_volume": float(paid_total),
+                "paid_volume_paise": to_paise(paid_total),
+            },
+        }
+
+
+def get_upi_transaction_status(order_ref):
+    with get_db() as db:
+        txn = db.query(UpiTransaction).filter(UpiTransaction.order_ref == str(order_ref or "").strip()).first()
+        if not txn:
+            return {"success": False, "message": "UPI transaction not found.", "status": 404}
+        return {"success": True, "transaction": txn.to_dict()}
+
+
+# ── Automated Invoice Email Delivery Engine ──────────────────────────
+def _ensure_email_config(db):
+    cfg = db.query(EmailConfig).first()
+    if not cfg:
+        cfg = EmailConfig()
+        db.add(cfg)
+        db.flush()
+    return cfg
+
+
+def get_email_config(include_secret=False):
+    """Retrieve persistent SMTP / automated invoice email configuration."""
+    with get_db() as db:
+        cfg = _ensure_email_config(db)
+        return {"success": True, "config": cfg.to_dict(include_secret=include_secret)}
+
+
+def update_email_config(data):
+    """Update persistent SMTP / automated invoice email settings."""
+    with get_db() as db:
+        cfg = _ensure_email_config(db)
+        if "delivery_mode" in data and data["delivery_mode"]:
+            dm = str(data["delivery_mode"]).strip().lower()
+            if dm not in ("outbox_sandbox", "smtp"):
+                return {"success": False, "message": "delivery_mode must be 'outbox_sandbox' or 'smtp'.", "status": 400}
+            cfg.delivery_mode = dm
+        if "is_enabled" in data:
+            cfg.is_enabled = 1 if data["is_enabled"] else 0
+        if "auto_send_on_checkout" in data:
+            cfg.auto_send_on_checkout = 1 if data["auto_send_on_checkout"] else 0
+        if "smtp_host" in data and str(data.get("smtp_host") or "").strip():
+            cfg.smtp_host = str(data["smtp_host"]).strip()[:150]
+        if "smtp_port" in data and str(data.get("smtp_port") or "").strip():
+            try:
+                cfg.smtp_port = int(data["smtp_port"])
+            except Exception:
+                return {"success": False, "message": "Invalid SMTP port.", "status": 400}
+        if "smtp_username" in data:
+            cfg.smtp_username = str(data.get("smtp_username") or "").strip()[:150] or None
+        if "smtp_password" in data:
+            pwd = str(data.get("smtp_password") or "").strip()
+            if pwd and not pwd.startswith("••••"):
+                cfg.smtp_password = pwd[:200]
+        if "use_tls" in data:
+            cfg.use_tls = 1 if data["use_tls"] else 0
+        if "use_ssl" in data:
+            cfg.use_ssl = 1 if data["use_ssl"] else 0
+        if "from_name" in data and str(data.get("from_name") or "").strip():
+            cfg.from_name = str(data["from_name"]).strip()[:120]
+        if "from_email" in data:
+            fe = str(data.get("from_email") or "").strip()
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", fe):
+                return {"success": False, "message": "Invalid sender From Email address.", "status": 400}
+            cfg.from_email = fe[:150]
+        if "reply_to" in data:
+            cfg.reply_to = str(data.get("reply_to") or "").strip()[:150] or None
+        if "cc_admin_email" in data:
+            cfg.cc_admin_email = str(data.get("cc_admin_email") or "").strip()[:150] or None
+        if "subject_template" in data and str(data.get("subject_template") or "").strip():
+            cfg.subject_template = str(data["subject_template"]).strip()[:200]
+        cfg.updated_at = datetime.now(timezone.utc)
+        db.flush()
+        return {
+            "success": True,
+            "message": f"Email delivery settings updated ({cfg.delivery_mode}).",
+            "config": cfg.to_dict(include_secret=False),
+        }
+
+
+def _render_invoice_email_html(inv_dict, gst_cfg_dict):
+    """Build crisp branded Tax Invoice HTML suitable for email body & attachment."""
+    store_name = gst_cfg_dict.get("store_legal_name") or "GroceryPro Enterprise Pvt Ltd"
+    store_gstin = gst_cfg_dict.get("store_gstin") or "29AABCG1234F1Z5"
+    store_addr = gst_cfg_dict.get("store_address") or ""
+    inv_no = inv_dict.get("invoice_number", "INV-PREVIEW")
+    inv_date = inv_dict.get("invoice_date", date.today().strftime("%Y-%m-%d"))
+    cust_name = inv_dict.get("customer_name") or "Valued Customer"
+    cust_gstin = inv_dict.get("customer_gstin") or ""
+    pay_mode = inv_dict.get("payment_method") or "Cash"
+    pos = inv_dict.get("place_of_supply") or "29 - Karnataka"
+    items = inv_dict.get("items") or []
+
+    rows_html = ""
+    for idx, it in enumerate(items, start=1):
+        name = str(it.get("name") or it.get("item_name") or "Item").capitalize()
+        hsn = it.get("hsn_code", "1006")
+        qty = int(it.get("qty", 1))
+        rate = float(it.get("price", it.get("unit_price", 0.0)))
+        taxable = float(it.get("taxable_value", 0.0))
+        gst_pct = float(it.get("gst_rate", 5.0))
+        tot = float(it.get("total", 0.0))
+        rows_html += (
+            f"<tr>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;'>{idx}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;font-weight:600;'>{name}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;'>{hsn}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;'>{qty}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;'>₹{rate:,.2f}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;'>₹{taxable:,.2f} ({gst_pct:.0f}%)</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:600;'>₹{tot:,.2f}</td>"
+            f"</tr>"
+        )
+
+    grand_total = float(inv_dict.get("grand_total", 0.0))
+    total_taxable = float(inv_dict.get("total_taxable_amount", 0.0))
+    total_tax = float(inv_dict.get("total_tax", 0.0))
+    b2b_row = f"<p style='margin:2px 0;font-size:13px;color:#374151;'>Buyer GSTIN: <strong>{cust_gstin}</strong> (B2B)</p>" if cust_gstin else ""
+
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Tax Invoice {inv_no}</title></head>
+<body style="font-family:Arial,Helvetica,sans-serif;background:#f4f7f5;margin:0;padding:24px;color:#111827;">
+  <div style="max-width:680px;margin:0 auto;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e5e7eb;">
+    <div style="background:#064e3b;color:#ffffff;padding:22px 26px;">
+      <div style="font-size:20px;font-weight:700;">{store_name}</div>
+      <div style="font-size:12px;opacity:0.9;margin-top:4px;">GSTIN: {store_gstin} &bull; {store_addr}</div>
+    </div>
+    <div style="padding:24px 26px;">
+      <div style="display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px;margin-bottom:18px;border-bottom:1px solid #e5e7eb;padding-bottom:14px;">
+        <div>
+          <div style="font-size:11px;text-transform:uppercase;color:#6b7280;font-weight:700;">Billed To</div>
+          <div style="font-size:15px;font-weight:700;margin-top:2px;">{cust_name}</div>
+          {b2b_row}
+          <div style="font-size:12px;color:#4b5563;">Place of Supply: {pos}</div>
+        </div>
+        <div style="text-align:right;">
+          <div style="font-size:11px;text-transform:uppercase;color:#6b7280;font-weight:700;">Tax Invoice</div>
+          <div style="font-size:16px;font-weight:700;color:#065f46;">{inv_no}</div>
+          <div style="font-size:12px;color:#4b5563;">Date: {inv_date} &bull; Paid via {pay_mode}</div>
+        </div>
+      </div>
+      <table style="width:100%;border-collapse:collapse;font-size:13px;">
+        <thead>
+          <tr style="background:#f9fafb;color:#374151;text-align:left;">
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;">#</th>
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;">Item</th>
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;">HSN</th>
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;text-align:right;">Qty</th>
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;text-align:right;">Rate</th>
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;text-align:right;">Taxable (GST)</th>
+            <th style="padding:8px;border-bottom:2px solid #d1d5db;text-align:right;">Total</th>
+          </tr>
+        </thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+      <div style="margin-top:18px;background:#ecfdf5;border:1px solid #a7f3d0;border-radius:8px;padding:14px 18px;">
+        <div style="font-size:13px;color:#374151;">Taxable Value: <strong>₹{total_taxable:,.2f}</strong> &nbsp;|&nbsp; Total GST: <strong>₹{total_tax:,.2f}</strong></div>
+        <div style="font-size:18px;font-weight:700;color:#065f46;margin-top:6px;">Grand Total Paid: ₹{grand_total:,.2f}</div>
+      </div>
+      <p style="font-size:12px;color:#6b7280;margin-top:18px;">Thank you for shopping with {store_name}. Your itemized Tax Invoice is also attached to this email.</p>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+def send_invoice_email(invoice_identifier, recipient_email=None, triggered_by="manual", test_mode=False):
+    """
+    Build a complete MIME invoice email (HTML body + attached .html Tax Invoice)
+    and deliver it via configured SMTP server or persistent local outbox_sandbox (.eml).
+    """
+    os.makedirs(OUTBOX_DIR, exist_ok=True)
+    with get_db() as db:
+        cfg = _ensure_email_config(db)
+        gst_cfg = (db.query(GSTConfig).first() or GSTConfig()).to_dict()
+
+        if not cfg.is_enabled:
+            return {"success": False, "skipped": True, "message": "Automated Email Delivery is disabled in settings.", "status": 400}
+
+        if test_mode:
+            inv_dict = {
+                "invoice_number": f"TEST-{datetime.now(timezone.utc).strftime('%Y%m%d%H%M')}",
+                "invoice_date": date.today().strftime("%Y-%m-%d"),
+                "customer_name": "GroceryPro Test Recipient",
+                "payment_method": "UPI",
+                "place_of_supply": f"{gst_cfg.get('store_state_code', '29')} - {gst_cfg.get('store_state', 'Karnataka')}",
+                "total_taxable_amount": 100.00,
+                "total_tax": 5.00,
+                "grand_total": 105.00,
+                "items": [{"name": "Basmati Rice (Test Line)", "hsn_code": "1006", "qty": 2, "price": 52.50, "taxable_value": 100.00, "gst_rate": 5.0, "total": 105.00}],
+            }
+            target_email = str(recipient_email or cfg.from_email or "").strip()
+        else:
+            if str(invoice_identifier).isdigit():
+                inv_obj = db.query(Invoice).filter(Invoice.id == int(invoice_identifier)).first()
+            else:
+                inv_obj = db.query(Invoice).filter(Invoice.invoice_number == str(invoice_identifier or "").strip()).first()
+            if not inv_obj:
+                return {"success": False, "message": f"Invoice '{invoice_identifier}' not found.", "status": 404}
+            inv_dict = inv_obj.to_dict()
+            target_email = str(recipient_email or "").strip()
+            if not target_email and inv_obj.customer_id:
+                cust = db.query(Customer).filter(Customer.id == int(inv_obj.customer_id)).first()
+                if cust and cust.email:
+                    target_email = cust.email.strip()
+
+        if not target_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", target_email):
+            return {"success": False, "message": "Valid recipient email address is required to send invoice.", "status": 400}
+
+        inv_no = inv_dict.get("invoice_number", "INV")
+        store_name = gst_cfg.get("store_legal_name") or "GroceryPro"
+        subject = (cfg.subject_template or "Tax Invoice {invoice_number} — {store_name}").format(
+            invoice_number=inv_no,
+            store_name=store_name,
+        )[:240]
+
+        html_body = _render_invoice_email_html(inv_dict, gst_cfg)
+        plain_body = (
+            f"Thank you for shopping with {store_name}.\n"
+            f"Invoice Number: {inv_no}\n"
+            f"Date: {inv_dict.get('invoice_date', '')}\n"
+            f"Payment Method: {inv_dict.get('payment_method', 'Cash')}\n"
+            f"Taxable Value: ₹{float(inv_dict.get('total_taxable_amount', 0.0)):.2f}\n"
+            f"Total GST: ₹{float(inv_dict.get('total_tax', 0.0)):.2f}\n"
+            f"Grand Total: ₹{float(inv_dict.get('grand_total', 0.0)):.2f}\n"
+        )
+
+        msg_id = f"<{inv_no}.{secrets.token_hex(4)}@grocerypro.local>"
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = f"{cfg.from_name} <{cfg.from_email}>"
+        msg["To"] = target_email
+        if cfg.cc_admin_email:
+            msg["Cc"] = cfg.cc_admin_email
+        if cfg.reply_to:
+            msg["Reply-To"] = cfg.reply_to
+        msg["Message-ID"] = msg_id
+        msg.set_content(plain_body)
+        msg.add_alternative(html_body, subtype="html")
+        safe_att_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{inv_no}_Tax_Invoice.html")
+        msg.add_attachment(html_body.encode("utf-8"), maintype="text", subtype="html", filename=safe_att_name)
+
+        status_val = "simulated_outbox"
+        outbox_rel = ""
+        err_msg = None
+
+        if cfg.delivery_mode == "smtp":
+            try:
+                timeout_s = 12
+                if cfg.use_ssl:
+                    ctx = ssl.create_default_context()
+                    with smtplib.SMTP_SSL(cfg.smtp_host, int(cfg.smtp_port or 465), timeout=timeout_s, context=ctx) as server:
+                        if cfg.smtp_username and cfg.smtp_password:
+                            server.login(cfg.smtp_username, cfg.smtp_password)
+                        server.send_message(msg)
+                else:
+                    with smtplib.SMTP(cfg.smtp_host, int(cfg.smtp_port or 587), timeout=timeout_s) as server:
+                        if cfg.use_tls:
+                            ctx = ssl.create_default_context()
+                            server.starttls(context=ctx)
+                        if cfg.smtp_username and cfg.smtp_password:
+                            server.login(cfg.smtp_username, cfg.smtp_password)
+                        server.send_message(msg)
+                status_val = "sent"
+            except Exception as exc:
+                status_val = "failed"
+                err_msg = str(exc)[:500]
+        else:
+            eml_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{datetime.now(timezone.utc).strftime('%Y%m%d_%H%M%S')}_{inv_no}_{secrets.token_hex(2)}.eml")
+            eml_path = os.path.join(OUTBOX_DIR, eml_name)
+            with open(eml_path, "wb") as f:
+                f.write(msg.as_bytes())
+            outbox_rel = f"data/outbox/{eml_name}"
+            status_val = "simulated_outbox"
+
+        log_row = EmailDeliveryLog(
+            invoice_number=inv_no,
+            recipient_email=target_email,
+            subject=subject,
+            delivery_mode=cfg.delivery_mode,
+            status=status_val,
+            outbox_file=outbox_rel or None,
+            message_id=msg_id,
+            triggered_by=str(triggered_by or "manual")[:40],
+            error_message=err_msg,
+        )
+        db.add(log_row)
+        db.flush()
+
+        if status_val == "failed":
+            return {
+                "success": False,
+                "message": f"SMTP delivery failed: {err_msg}",
+                "log": log_row.to_dict(),
+                "status": 502,
+            }
+
+        desc_mode = "SMTP live server" if status_val == "sent" else f"Outbox sandbox ({outbox_rel})"
+        return {
+            "success": True,
+            "message": f"Invoice email dispatched to {target_email} via {desc_mode}.",
+            "log": log_row.to_dict(),
+        }
+
+
+def get_email_delivery_logs(limit=50, status=None, search=None):
+    """Retrieve invoice email delivery audit history & summary counters."""
+    with get_db() as db:
+        query = db.query(EmailDeliveryLog)
+        if status and str(status).strip().lower() != "all":
+            query = query.filter(EmailDeliveryLog.status == str(status).strip().lower())
+        if search:
+            q = f"%{str(search).strip()}%"
+            query = query.filter(
+                (EmailDeliveryLog.invoice_number.ilike(q)) |
+                (EmailDeliveryLog.recipient_email.ilike(q)) |
+                (EmailDeliveryLog.subject.ilike(q))
+            )
+        rows = query.order_by(desc(EmailDeliveryLog.id)).limit(min(max(int(limit or 50), 1), 300)).all()
+        items = [r.to_dict() for r in rows]
+        return {
+            "success": True,
+            "logs": items,
+            "summary": {
+                "total": len(items),
+                "sent": sum(1 for i in items if i["status"] == "sent"),
+                "simulated_outbox": sum(1 for i in items if i["status"] == "simulated_outbox"),
+                "failed": sum(1 for i in items if i["status"] == "failed"),
+            },
+        }
+
+
+# ── Native Excel (.xlsx) Workbook Report Builder ─────────────────────
+def generate_excel_report_bytes(
+    report_type="pnl",
+    start_date=None,
+    end_date=None,
+    period=None,
+    granularity="daily",
+    category=None,
+    search=None,
+):
+    """
+    Assemble multi-sheet native OOXML (.xlsx) workbooks directly from live
+    Decimal-backed financial datasets using zero external dependencies.
+    """
+    from xlsx_exporter import build_xlsx_workbook
+
+    r_type = str(report_type or "pnl").strip().lower()
+    today_tag = date.today().strftime("%Y%m%d")
+    sheets = []
+
+    def _build_pnl_sheets():
+        pnl = get_profit_and_loss_report(start_date=start_date, end_date=end_date, period=period)
+        stmt = pnl.get("statement", {})
+        inv_val = pnl.get("inventory_valuation", {})
+        p_info = pnl.get("period", {})
+        out = [
+            {
+                "title": "P&L Statement",
+                "headers": ["Line Item", "Amount (INR)", "Share / Notes"],
+                "rows": [
+                    ["Report Period", p_info.get("label", "Custom"), f"{p_info.get('start_date', '')} to {p_info.get('end_date', '')}"],
+                    ["Gross Sales (incl. GST)", stmt.get("gross_sales", 0.0), f"{stmt.get('orders_count', 0)} orders / {stmt.get('units_sold', 0)} units"],
+                    ["Output GST Collected", stmt.get("tax_collected", 0.0), "CGST + SGST + IGST"],
+                    ["Net Revenue (excl. GST)", stmt.get("net_revenue", 0.0), "100.00% Base"],
+                    ["Cost of Goods Sold (COGS)", stmt.get("cogs", 0.0), f"COGS coverage {stmt.get('cogs_coverage_pct', 100.0):.1f}%"],
+                    ["Gross Profit", stmt.get("gross_profit", 0.0), f"Gross Margin: {stmt.get('gross_margin_pct', 0.0):.2f}%"],
+                    ["Operating Expenses (OPEX)", stmt.get("operating_expenses", 0.0), "Rent, Salaries, Utilities & Ops"],
+                    ["Shrinkage & Write-Off Loss", stmt.get("shrinkage_loss", 0.0), f"{stmt.get('shrinkage_units', 0)} units written off/recalled"],
+                    ["Net Profit", stmt.get("net_profit", 0.0), f"Net Margin: {stmt.get('net_margin_pct', 0.0):.2f}%"],
+                    ["Stock Cost Valuation", inv_val.get("cost_value", 0.0), "Current active stock at cost"],
+                    ["Stock Retail Valuation", inv_val.get("retail_value", 0.0), f"Unrealized Margin: ₹{inv_val.get('potential_profit', 0.0):,.2f}"],
+                ],
+                "currency_cols": [1],
+            },
+            {
+                "title": "Category Breakdown",
+                "headers": ["Category", "Units Sold", "Net Revenue", "COGS", "Gross Profit", "Margin %"],
+                "rows": [
+                    [
+                        c.get("category", ""),
+                        c.get("units_sold", 0),
+                        c.get("revenue", 0.0),
+                        c.get("cogs", 0.0),
+                        c.get("gross_profit", 0.0),
+                        c.get("margin_pct", 0.0),
+                    ]
+                    for c in pnl.get("category_breakdown", [])
+                ],
+                "currency_cols": [2, 3, 4],
+                "percent_cols": [5],
+            },
+            {
+                "title": "Daily Trend",
+                "headers": ["Date", "Orders", "Net Revenue", "COGS", "Operating Expenses", "Net Profit"],
+                "rows": [
+                    [
+                        d.get("date", ""),
+                        d.get("orders", 0),
+                        d.get("revenue", 0.0),
+                        d.get("cogs", 0.0),
+                        d.get("expenses", 0.0),
+                        d.get("net_profit", 0.0),
+                    ]
+                    for d in pnl.get("daily_trend", [])
+                ],
+                "currency_cols": [2, 3, 4, 5],
+            },
+        ]
+        return out
+
+    def _build_product_profit_sheet():
+        ppa = get_product_profit_analysis(
+            start_date=start_date, end_date=end_date, period=period, category=category, search=search
+        )
+        return {
+            "title": "Product Profit Analysis",
+            "headers": [
+                "SKU", "Product", "Category", "Units Sold", "Orders",
+                "Avg Price", "Avg Cost", "Net Revenue", "COGS", "Gross Profit",
+                "Gross Margin %", "Shrinkage Loss", "Net Product Profit",
+                "Net Margin %", "Stock Qty", "Performance Tier",
+            ],
+            "rows": [
+                [
+                    p.get("sku", ""),
+                    p.get("display_name", ""),
+                    p.get("category", ""),
+                    p.get("units_sold", 0),
+                    p.get("orders_count", 0),
+                    p.get("avg_selling_price", 0.0),
+                    p.get("avg_unit_cost", 0.0),
+                    p.get("net_revenue", 0.0),
+                    p.get("cogs", 0.0),
+                    p.get("gross_profit", 0.0),
+                    p.get("gross_margin_pct", 0.0),
+                    p.get("shrinkage_loss", 0.0),
+                    p.get("net_product_profit", 0.0),
+                    p.get("net_margin_pct", 0.0),
+                    p.get("current_stock", 0),
+                    p.get("performance_tier", ""),
+                ]
+                for p in ppa.get("products", [])
+            ],
+            "currency_cols": [5, 6, 7, 8, 9, 11, 12],
+            "percent_cols": [10, 13],
+        }
+
+    def _build_periodic_sheet():
+        rep = get_periodic_financial_reports(granularity=granularity, start_date=start_date, end_date=end_date, limit=120)
+        return {
+            "title": f"{granularity.capitalize()} Financial Report",
+            "headers": [
+                "Period Key", "Label", "Start Date", "End Date", "Orders", "Units Sold",
+                "Gross Sales", "GST Tax", "Net Revenue", "COGS", "Gross Profit",
+                "Gross Margin %", "OPEX", "Shrinkage Loss", "Net Profit", "Net Margin %",
+                "Avg Order Value", "Rev Growth %", "Net Profit Growth %",
+            ],
+            "rows": [
+                [
+                    r.get("period_key", ""),
+                    r.get("label", ""),
+                    r.get("period_start", ""),
+                    r.get("period_end", ""),
+                    r.get("orders_count", 0),
+                    r.get("units_sold", 0),
+                    r.get("gross_sales", 0.0),
+                    r.get("tax_collected", 0.0),
+                    r.get("net_revenue", 0.0),
+                    r.get("cogs", 0.0),
+                    r.get("gross_profit", 0.0),
+                    r.get("gross_margin_pct", 0.0),
+                    r.get("operating_expenses", 0.0),
+                    r.get("shrinkage_loss", 0.0),
+                    r.get("net_profit", 0.0),
+                    r.get("net_margin_pct", 0.0),
+                    r.get("avg_order_value", 0.0),
+                    r.get("revenue_growth_pct") if r.get("revenue_growth_pct") is not None else 0.0,
+                    r.get("net_profit_growth_pct") if r.get("net_profit_growth_pct") is not None else 0.0,
+                ]
+                for r in rep.get("periods", [])
+            ],
+            "currency_cols": [6, 7, 8, 9, 10, 12, 13, 14, 16],
+            "percent_cols": [11, 15, 17, 18],
+        }
+
+    def _build_expense_sheets():
+        exps = get_operating_expenses(start_date=start_date, end_date=end_date, category=category, search=search, limit=500)
+        summary = get_expense_summary(start_date=start_date, end_date=end_date, category=category, search=search)
+        s1 = {
+            "title": "Operating Expenses",
+            "headers": ["Date", "Category", "Title / Vendor", "Payment Method", "Status", "Amount (INR)", "Reference", "Created By"],
+            "rows": [
+                [
+                    e.get("expense_date", ""),
+                    e.get("category", ""),
+                    e.get("title", ""),
+                    e.get("payment_method", ""),
+                    e.get("status", ""),
+                    e.get("amount", 0.0),
+                    e.get("reference_no", ""),
+                    e.get("created_by", ""),
+                ]
+                for e in exps
+            ],
+            "currency_cols": [5],
+        }
+        s2 = {
+            "title": "Expense Summary",
+            "headers": ["Category", "Entries", "Total Amount", "Share %"],
+            "rows": [
+                [c.get("category", ""), c.get("count", 0), c.get("amount", 0.0), c.get("share_pct", 0.0)]
+                for c in summary.get("category_breakdown", [])
+            ],
+            "currency_cols": [2],
+            "percent_cols": [3],
+        }
+        return [s1, s2]
+
+    def _build_refunds_sheet():
+        ref = get_refunds(limit=300, search=search, start_date=start_date, end_date=end_date)
+        return {
+            "title": "Refunds & Cancellations",
+            "headers": [
+                "Credit Note #", "Invoice #", "Action Type", "Customer", "Refund Method",
+                "Units Refunded", "Taxable Reversed", "GST Reversed", "Total Refunded",
+                "COGS Reversed", "Reason", "Processed By", "Timestamp",
+            ],
+            "rows": [
+                [
+                    r.get("refund_number", ""),
+                    r.get("invoice_number", ""),
+                    r.get("action_type", ""),
+                    r.get("customer_name", ""),
+                    r.get("refund_method", ""),
+                    r.get("units_refunded", 0),
+                    r.get("taxable_refunded", 0.0),
+                    r.get("total_tax_refunded", 0.0),
+                    r.get("total_refund_amount", 0.0),
+                    r.get("cogs_reversed", 0.0),
+                    r.get("reason", ""),
+                    r.get("processed_by", ""),
+                    r.get("created_at", ""),
+                ]
+                for r in ref.get("refunds", [])
+            ],
+            "currency_cols": [6, 7, 8, 9],
+        }
+
+    def _build_gst_sheets():
+        gst = get_gst_tax_report(start_date=start_date, end_date=end_date)
+        invs = get_invoices(limit=300, search=search, start_date=start_date, end_date=end_date)
+        summ = gst.get("summary", {})
+        b2b = gst.get("b2b", {})
+        b2c = gst.get("b2c", {})
+        s1 = {
+            "title": "GSTR-1 Summary",
+            "headers": ["Segment", "Invoices", "Taxable Value", "Total GST Tax", "Gross Turnover"],
+            "rows": [
+                ["All Issued (Net of CN)", summ.get("total_invoices", 0), summ.get("total_taxable", 0.0), summ.get("total_tax", 0.0), summ.get("total_turnover", 0.0)],
+                ["B2B (GSTIN Registered)", b2b.get("count", 0), b2b.get("taxable", 0.0), b2b.get("tax", 0.0), b2b.get("total", 0.0)],
+                ["B2C (Retail Consumers)", b2c.get("count", 0), b2c.get("taxable", 0.0), b2c.get("tax", 0.0), b2c.get("total", 0.0)],
+            ],
+            "currency_cols": [2, 3, 4],
+        }
+        s2 = {
+            "title": "HSN Tax Summary",
+            "headers": ["HSN Code", "GST Rate %", "Taxable Value", "CGST", "SGST", "IGST", "Total Tax", "Total Amount"],
+            "rows": [
+                [
+                    h.get("hsn_code", ""),
+                    h.get("gst_rate", 0.0),
+                    h.get("taxable_value", 0.0),
+                    h.get("cgst_amount", 0.0),
+                    h.get("sgst_amount", 0.0),
+                    h.get("igst_amount", 0.0),
+                    h.get("total_tax", 0.0),
+                    h.get("total_amount", 0.0),
+                ]
+                for h in gst.get("hsn_summary", [])
+            ],
+            "currency_cols": [2, 3, 4, 5, 6, 7],
+            "percent_cols": [1],
+        }
+        s3 = {
+            "title": "Tax Invoices",
+            "headers": ["Invoice #", "Date", "Type", "Customer", "Customer GSTIN", "Payment", "Status", "Taxable", "GST", "Grand Total", "Refunded"],
+            "rows": [
+                [
+                    i.get("invoice_number", ""),
+                    i.get("invoice_date", ""),
+                    i.get("invoice_type", ""),
+                    i.get("customer_name", ""),
+                    i.get("customer_gstin", ""),
+                    i.get("payment_method", ""),
+                    i.get("status", ""),
+                    i.get("total_taxable_amount", 0.0),
+                    i.get("total_tax", 0.0),
+                    i.get("grand_total", 0.0),
+                    i.get("refunded_amount", 0.0),
+                ]
+                for i in invs
+            ],
+            "currency_cols": [7, 8, 9, 10],
+        }
+        return [s1, s2, s3]
+
+    def _build_inventory_sheet():
+        prods = get_all_products()
+        return {
+            "title": "Inventory Catalog",
+            "headers": ["SKU", "Barcode", "Product", "Category", "Retail Price", "Purchase Cost", "Stock", "Min Stock", "GST %", "HSN", "Batch #", "Expiry"],
+            "rows": [
+                [
+                    p.get("sku", ""),
+                    p.get("barcode", ""),
+                    p.get("name", "").capitalize(),
+                    p.get("category", ""),
+                    p.get("price", 0.0),
+                    p.get("purchase_cost", 0.0),
+                    p.get("stock", 0),
+                    p.get("min_stock", 0),
+                    p.get("gst_rate", 5.0),
+                    p.get("hsn_code", ""),
+                    p.get("batch_number", ""),
+                    p.get("expiry_date", ""),
+                ]
+                for p in prods
+            ],
+            "currency_cols": [4, 5],
+            "percent_cols": [8],
+        }
+
+    if r_type == "pnl":
+        sheets.extend(_build_pnl_sheets())
+        sheets.append(_build_product_profit_sheet())
+        filename = f"GroceryPro_PnL_Statement_{today_tag}.xlsx"
+    elif r_type == "product_profit":
+        sheets.append(_build_product_profit_sheet())
+        filename = f"GroceryPro_Product_Profit_{today_tag}.xlsx"
+    elif r_type == "financial_report":
+        sheets.append(_build_periodic_sheet())
+        filename = f"GroceryPro_{granularity.capitalize()}_Financial_Report_{today_tag}.xlsx"
+    elif r_type == "expenses":
+        sheets.extend(_build_expense_sheets())
+        filename = f"GroceryPro_Expenses_Ledger_{today_tag}.xlsx"
+    elif r_type == "refunds":
+        sheets.append(_build_refunds_sheet())
+        filename = f"GroceryPro_Refunds_CreditNotes_{today_tag}.xlsx"
+    elif r_type == "gst":
+        sheets.extend(_build_gst_sheets())
+        filename = f"GroceryPro_GSTR1_Invoices_{today_tag}.xlsx"
+    elif r_type == "inventory":
+        sheets.append(_build_inventory_sheet())
+        filename = f"GroceryPro_Inventory_Catalog_{today_tag}.xlsx"
+    elif r_type == "full_financial_pack":
+        sheets.extend(_build_pnl_sheets()[:2])
+        sheets.append(_build_product_profit_sheet())
+        sheets.append(_build_periodic_sheet())
+        sheets.extend(_build_expense_sheets())
+        sheets.append(_build_refunds_sheet())
+        sheets.extend(_build_gst_sheets()[:2])
+        filename = f"GroceryPro_Complete_Financial_Pack_{today_tag}.xlsx"
+    else:
+        return None, None
+
+    return build_xlsx_workbook(sheets), filename
+
 
 
 
