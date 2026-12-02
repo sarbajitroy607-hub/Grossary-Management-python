@@ -96,7 +96,9 @@ from database import (
     get_store_locations, create_store_location, dispatch_stock_transfer,
     receive_stock_transfer, cancel_stock_transfer, get_stock_transfers,
     get_sales_analytics_dashboard, get_best_selling_products_analysis,
-    get_automation_rules, update_automation_rule, run_analytics_automations, get_automation_logs
+    get_automation_rules, update_automation_rule, run_analytics_automations, get_automation_logs,
+    get_slow_moving_products_analysis, get_sales_forecast_analysis,
+    get_reorder_recommendations, create_auto_reorder_purchase_orders
 )
 
 app = Flask(
@@ -1750,6 +1752,62 @@ def api_admin_automation_run():
 @admin_required
 def api_admin_automation_logs():
     return jsonify(get_automation_logs(limit=request.args.get("limit", 50)))
+
+
+@app.route("/api/admin/analytics/slow-movers", methods=["GET"])
+@admin_required
+def api_admin_slow_movers():
+    res = get_slow_moving_products_analysis(
+        lookback_days=request.args.get("lookback_days", 30),
+        category=request.args.get("category"),
+        min_stock_only=request.args.get("min_stock_only", "1") not in ("0", "false", "no"),
+        search=request.args.get("search"),
+        limit=request.args.get("limit", 100),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/analytics/sales-forecast", methods=["GET"])
+@admin_required
+def api_admin_sales_forecast():
+    res = get_sales_forecast_analysis(
+        horizon_days=request.args.get("horizon_days", 14),
+        lookback_days=request.args.get("lookback_days", 30),
+        category=request.args.get("category"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/analytics/reorder-recommendations", methods=["GET"])
+@admin_required
+def api_admin_reorder_recommendations():
+    res = get_reorder_recommendations(
+        lead_time_days=request.args.get("lead_time_days", 3),
+        safety_days=request.args.get("safety_days", 4),
+        target_cover_days=request.args.get("target_cover_days", 14),
+        lookback_days=request.args.get("lookback_days", 30),
+        category=request.args.get("category"),
+        only_needs_reorder=request.args.get("only_needs_reorder", "0") in ("1", "true", "yes"),
+        search=request.args.get("search"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/analytics/reorder-recommendations/create-po", methods=["POST"])
+@admin_required
+def api_admin_reorder_create_po():
+    data = request.json or {} if request.is_json else {}
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = create_auto_reorder_purchase_orders(
+        items=data.get("items"),
+        supplier_id=data.get("supplier_id"),
+        lead_time_days=data.get("lead_time_days", 3),
+        safety_days=data.get("safety_days", 4),
+        target_cover_days=data.get("target_cover_days", 14),
+        actor=actor,
+    )
+    status_code = 201 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
 
 
 if __name__ == "__main__":

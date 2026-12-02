@@ -234,6 +234,9 @@
         <a href="#sales-analytics-automation" class="nav-link" onclick="document.getElementById('sales-analytics-automation').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">insights</span> Sales Chart &amp; Best Sellers
         </a>
+        <a href="#forecast-reorder-slow" class="nav-link" onclick="document.getElementById('forecast-reorder-slow').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">auto_graph</span> Forecast, Reorder &amp; Slow SKUs
+        </a>
       </nav>
     </div>
     <div>
@@ -2106,6 +2109,191 @@
                 </tbody>
               </table>
             </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ SALES FORECASTING, AUTOMATIC REORDER & SLOW-MOVING STOCK ═══ -->
+      <section class="table-card mb-lg" id="forecast-reorder-slow" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:#0284c7;">auto_graph</span>
+              Sales Forecasting, Automatic Reorder Engine &amp; Slow-Moving Product Analysis
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Linear trend &amp; seasonal forecasting, ROP/lead-time Purchase Order recommendations, and tied-up dead-stock clearance actions
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('sales_forecast')">
+              <span class="material-icons">table_view</span> Forecast (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('reorder_recommendations')">
+              <span class="material-icons">table_view</span> Reorder (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('slow_movers')">
+              <span class="material-icons">table_view</span> Slow Movers (.xlsx)
+            </button>
+          </div>
+        </div>
+
+        <!-- 1. Sales Forecasting Panel -->
+        <div style="padding:var(--space-lg);border-top:1px solid #e2e8f0;background:#fff;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:800;">Statistical Sales &amp; Demand Forecast</div>
+              <div style="font-size:11px;color:var(--outline);">Least-squares trend regression + day-of-week seasonality + 80% confidence band</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <select id="fc-lookback" class="form-input form-select" onchange="loadSalesForecast()" style="width:auto;font-size:12px;">
+                <option value="14">History: 14 Days</option>
+                <option value="30" selected>History: 30 Days</option>
+                <option value="60">History: 60 Days</option>
+              </select>
+              <select id="fc-horizon" class="form-input form-select" onchange="loadSalesForecast()" style="width:auto;font-size:12px;">
+                <option value="7">Horizon: Next 7 Days</option>
+                <option value="14" selected>Horizon: Next 14 Days</option>
+                <option value="30">Horizon: Next 30 Days</option>
+              </select>
+              <span id="fc-trend-badge" class="badge badge-neutral" style="font-weight:800;">STABLE</span>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:12px;">
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Projected Revenue</div>
+              <div style="font-size:17px;font-weight:800;color:var(--primary);margin-top:4px;" id="fc-kpi-rev">₹0.00</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Projected Gross Profit</div>
+              <div style="font-size:17px;font-weight:800;color:#0284c7;margin-top:4px;" id="fc-kpi-profit">₹0.00</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Historical Daily Avg</div>
+              <div style="font-size:17px;font-weight:800;margin-top:4px;" id="fc-kpi-avg">₹0.00</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Predicted Orders</div>
+              <div style="font-size:17px;font-weight:800;margin-top:4px;" id="fc-kpi-orders">0</div>
+            </div>
+          </div>
+
+          <div id="fc-chart-svg-wrap" style="border:1px solid #e2e8f0;border-radius:12px;padding:12px;background:#f8fafc;min-height:190px;overflow-x:auto;"></div>
+        </div>
+
+        <!-- 2. Automatic Reorder Recommendations Panel -->
+        <div style="padding:var(--space-lg);border-top:1px solid #e2e8f0;background:#fff;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:800;">Automatic Reorder Recommendations (ROP &amp; Lead-Time)</div>
+              <div style="font-size:11px;color:var(--outline);">Accounts for current stock, daily velocity, lead time, safety buffer &amp; incoming open POs</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:11.5px;">
+              <label>Lead(d): <input id="rr-lead" type="number" min="1" max="30" value="3" class="form-input" style="width:54px;padding:4px 6px;display:inline-block;" onchange="loadReorderRecommendations()"/></label>
+              <label>Safety(d): <input id="rr-safety" type="number" min="1" max="30" value="4" class="form-input" style="width:54px;padding:4px 6px;display:inline-block;" onchange="loadReorderRecommendations()"/></label>
+              <label>Cover(d): <input id="rr-cover" type="number" min="5" max="90" value="14" class="form-input" style="width:58px;padding:4px 6px;display:inline-block;" onchange="loadReorderRecommendations()"/></label>
+              <label style="cursor:pointer;"><input type="checkbox" id="rr-only-needs" checked onchange="loadReorderRecommendations()"/> Actionable Only</label>
+              <button class="btn btn-primary btn-sm" onclick="createSelectedAutoReorderPos()">
+                <span class="material-icons">add_shopping_cart</span> Auto-Create PO(s)
+              </button>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px;">
+            <div style="border:1px solid #fed7aa;border-radius:10px;padding:10px;background:#fff7ed;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#c2410c;">SKUs Needing Reorder</div>
+              <div style="font-size:16px;font-weight:800;color:#c2410c;margin-top:3px;" id="rr-kpi-needs">0</div>
+            </div>
+            <div style="border:1px solid #fecaca;border-radius:10px;padding:10px;background:#fef2f2;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#b91c1c;">Critical Stockout Risk</div>
+              <div style="font-size:16px;font-weight:800;color:#b91c1c;margin-top:3px;" id="rr-kpi-crit">0</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#0284c7;">Incoming Open PO Units</div>
+              <div style="font-size:16px;font-weight:800;color:#0284c7;margin-top:3px;" id="rr-kpi-incoming">0</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--primary);">Est. Replenishment Spend</div>
+              <div style="font-size:16px;font-weight:800;color:var(--primary);margin-top:3px;" id="rr-kpi-spend">₹0.00</div>
+            </div>
+          </div>
+
+          <div style="overflow-x:auto;max-height:260px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Pick</th>
+                  <th>Priority</th>
+                  <th>Product</th>
+                  <th style="text-align:right;">Stock / Incoming</th>
+                  <th style="text-align:right;">ROP / Demand</th>
+                  <th style="text-align:right;">Days to Out</th>
+                  <th style="text-align:right;">Order Qty</th>
+                  <th style="text-align:right;">Est. PO Cost</th>
+                  <th>Supplier</th>
+                </tr>
+              </thead>
+              <tbody id="reorder-rec-body">
+                <tr><td colspan="9" style="text-align:center;padding:20px;color:var(--outline);">Calculating reorder recommendations…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- 3. Slow-Moving & Dead Stock Analyzer Panel -->
+        <div style="padding:var(--space-lg);border-top:1px solid #e2e8f0;background:#f8fafc;">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;margin-bottom:10px;">
+            <div>
+              <div style="font-size:14px;font-weight:800;">Slow-Moving &amp; Dead Stock Analysis</div>
+              <div style="font-size:11px;color:var(--outline);">Pinpoints stagnant inventory locking up working capital &amp; recommends clearance markdowns</div>
+            </div>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <select id="sm-lookback" class="form-input form-select" onchange="loadSlowMovers()" style="width:auto;font-size:12px;">
+                <option value="30" selected>Lookback: 30 Days</option>
+                <option value="60">Lookback: 60 Days</option>
+                <option value="90">Lookback: 90 Days</option>
+              </select>
+              <input id="sm-search" class="form-input" placeholder="Search stagnant SKU…" oninput="loadSlowMovers()" style="width:180px;font-size:12px;"/>
+            </div>
+          </div>
+
+          <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:10px;margin-bottom:10px;">
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;background:#fff;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Slow / Dead SKUs</div>
+              <div style="font-size:16px;font-weight:800;margin-top:3px;" id="sm-kpi-count">0</div>
+            </div>
+            <div style="border:1px solid #fecaca;border-radius:10px;padding:10px;background:#fef2f2;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#b91c1c;">Zero-Sale Dead Stock</div>
+              <div style="font-size:16px;font-weight:800;color:#b91c1c;margin-top:3px;" id="sm-kpi-dead">0</div>
+            </div>
+            <div style="border:1px solid #fde68a;border-radius:10px;padding:10px;background:#fffbeb;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#b45309;">Tied-Up Cost Capital</div>
+              <div style="font-size:16px;font-weight:800;color:#b45309;margin-top:3px;" id="sm-kpi-cost">₹0.00</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;background:#fff;">
+              <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#0284c7;">Tied-Up Retail Value</div>
+              <div style="font-size:16px;font-weight:800;color:#0284c7;margin-top:3px;" id="sm-kpi-retail">₹0.00</div>
+            </div>
+          </div>
+
+          <div style="overflow-x:auto;max-height:260px;background:#fff;border:1px solid #e2e8f0;border-radius:10px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Tier</th>
+                  <th>Product &amp; Category</th>
+                  <th style="text-align:right;">Stock</th>
+                  <th style="text-align:right;">Sold (Win)</th>
+                  <th style="text-align:right;">Days Supply</th>
+                  <th style="text-align:right;">Cost Tied Up</th>
+                  <th>Action / Clearance</th>
+                </tr>
+              </thead>
+              <tbody id="slow-movers-body">
+                <tr><td colspan="7" style="text-align:center;padding:20px;color:var(--outline);">Analyzing inventory turnover…</td></tr>
+              </tbody>
+            </table>
           </div>
         </div>
       </section>
@@ -6673,6 +6861,200 @@
       } catch (e) {}
     }
 
+    /* ── Sales Forecasting, Reorder Recommendations & Slow-Movers Controllers ── */
+    let currentReorderRecs = [];
+
+    async function loadSalesForecast() {
+      try {
+        const horizon = document.getElementById('fc-horizon')?.value || '14';
+        const lookback = document.getElementById('fc-lookback')?.value || '30';
+        const res = await fetch(`/api/admin/analytics/sales-forecast?horizon_days=${horizon}&lookback_days=${lookback}`);
+        const data = await res.json();
+        if (!data.success) return;
+        const s = data.summary || {};
+        if (document.getElementById('fc-kpi-rev')) document.getElementById('fc-kpi-rev').textContent = '₹' + Number(s.forecast_total_revenue || 0).toFixed(2);
+        if (document.getElementById('fc-kpi-profit')) document.getElementById('fc-kpi-profit').textContent = '₹' + Number(s.forecast_total_profit || 0).toFixed(2);
+        if (document.getElementById('fc-kpi-avg')) document.getElementById('fc-kpi-avg').textContent = '₹' + Number(s.historical_avg_daily_sales || 0).toFixed(2);
+        if (document.getElementById('fc-kpi-orders')) document.getElementById('fc-kpi-orders').textContent = s.forecast_estimated_orders || 0;
+        const badge = document.getElementById('fc-trend-badge');
+        if (badge) {
+          badge.textContent = `${s.trend_direction || 'STABLE'} (${s.daily_trend_slope >= 0 ? '+' : ''}₹${Number(s.daily_trend_slope || 0).toFixed(2)}/d)`;
+          badge.className = 'badge ' + (s.trend_direction === 'UPWARD' ? 'badge-success' : (s.trend_direction === 'DOWNWARD' ? 'badge-error' : 'badge-neutral'));
+        }
+        renderForecastSvgChart(data.historical_series || [], data.forecast_series || []);
+      } catch (e) {}
+    }
+
+    function renderForecastSvgChart(hist, fc) {
+      const wrap = document.getElementById('fc-chart-svg-wrap');
+      if (!wrap) return;
+      const tailHist = hist.slice(-21);
+      const combined = [
+        ...tailHist.map(h => ({ date: h.date, val: Number(h.actual_sales || 0), type: 'hist' })),
+        ...fc.map(f => ({ date: f.date, val: Number(f.forecast_sales || 0), lo: Number(f.lower_bound || 0), hi: Number(f.upper_bound || 0), type: 'fc' })),
+      ];
+      if (!combined.length) {
+        wrap.innerHTML = '<div style="text-align:center;padding:50px 0;color:var(--outline);font-size:12px;">Insufficient data to render forecast chart.</div>';
+        return;
+      }
+      const maxVal = Math.max(...combined.map(c => c.hi !== undefined ? c.hi : c.val), 1);
+      const W = Math.max(600, combined.length * 24);
+      const H = 190, padL = 50, padR = 16, padT = 16, padB = 30;
+      const plotW = W - padL - padR, plotH = H - padT - padB;
+      const stepX = combined.length > 1 ? plotW / (combined.length - 1) : plotW;
+      const toY = (v) => padT + plotH - (v / maxVal) * plotH;
+      const toX = (i) => padL + i * stepX;
+
+      let svg = '';
+      for (let st = 0; st <= 4; st++) {
+        const y = padT + (plotH * st) / 4;
+        svg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3,3"/>`;
+        svg += `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="9.5" fill="#64748b">₹${Math.round(maxVal * (1 - st / 4))}</text>`;
+      }
+
+      const histPts = [], fcPts = [], hiPts = [], loPts = [];
+      combined.forEach((pt, idx) => {
+        const x = toX(idx), y = toY(pt.val);
+        if (pt.type === 'hist') histPts.push([x, y]);
+        else {
+          if (!fcPts.length && histPts.length) fcPts.push(histPts[histPts.length - 1]);
+          fcPts.push([x, y]);
+          hiPts.push([x, toY(pt.hi)]);
+          loPts.push([x, toY(pt.lo)]);
+        }
+      });
+
+      if (hiPts.length) {
+        const bandPath = hiPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ') + ' ' +
+          loPts.slice().reverse().map(p => `L${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ') + ' Z';
+        svg += `<path d="${bandPath}" fill="rgba(2,132,199,0.14)"/>`;
+      }
+      if (histPts.length >= 2) {
+        svg += `<path d="${histPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="none" stroke="#006d30" stroke-width="2.2"/>`;
+      }
+      if (fcPts.length >= 2) {
+        svg += `<path d="${fcPts.map((p, i) => `${i === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ')}" fill="none" stroke="#0284c7" stroke-width="2.4" stroke-dasharray="5,4"/>`;
+      }
+      combined.forEach((pt, idx) => {
+        if (idx % Math.max(1, Math.floor(combined.length / 8)) === 0 || idx === combined.length - 1) {
+          svg += `<text x="${toX(idx).toFixed(1)}" y="${H - 10}" text-anchor="middle" font-size="9" fill="#475569">${pt.date.slice(5)}</text>`;
+        }
+      });
+      wrap.innerHTML = `<div style="display:flex;gap:14px;font-size:11px;margin-bottom:4px;"><span style="color:#006d30;font-weight:700;">— Historical Sales</span><span style="color:#0284c7;font-weight:700;">-- Statistical Forecast (80% Band)</span></div><svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:520px;height:185px;display:block;">${svg}</svg>`;
+    }
+
+    async function loadReorderRecommendations() {
+      try {
+        const params = new URLSearchParams({
+          lead_time_days: document.getElementById('rr-lead')?.value || '3',
+          safety_days: document.getElementById('rr-safety')?.value || '4',
+          target_cover_days: document.getElementById('rr-cover')?.value || '14',
+          only_needs_reorder: document.getElementById('rr-only-needs')?.checked ? '1' : '0',
+        });
+        const res = await fetch(`/api/admin/analytics/reorder-recommendations?${params.toString()}`);
+        const data = await res.json();
+        if (!data.success) return;
+        currentReorderRecs = data.recommendations || [];
+        const s = data.summary || {};
+        if (document.getElementById('rr-kpi-needs')) document.getElementById('rr-kpi-needs').textContent = s.skus_needing_reorder || 0;
+        if (document.getElementById('rr-kpi-crit')) document.getElementById('rr-kpi-crit').textContent = s.critical_count || 0;
+        if (document.getElementById('rr-kpi-incoming')) document.getElementById('rr-kpi-incoming').textContent = s.incoming_po_units_total || 0;
+        if (document.getElementById('rr-kpi-spend')) document.getElementById('rr-kpi-spend').textContent = '₹' + Number(s.estimated_total_po_cost || 0).toFixed(2);
+
+        const tbody = document.getElementById('reorder-rec-body');
+        if (tbody) {
+          tbody.innerHTML = currentReorderRecs.length ? currentReorderRecs.slice(0, 40).map(r => {
+            const pCls = r.priority === 'CRITICAL_STOCKOUT' ? 'badge-error' : (r.priority === 'HIGH' ? 'badge-warning' : (r.priority === 'MEDIUM' ? 'badge-neutral' : 'badge-success'));
+            return `<tr>
+              <td><input type="checkbox" class="rr-pick-cb" data-item="${supplierEscape(r.item_name)}" data-qty="${r.recommended_order_qty}" data-cost="${r.unit_cost}" data-sup="${r.supplier_id || ''}" ${r.needs_reorder && r.recommended_order_qty > 0 ? 'checked' : 'disabled'}/></td>
+              <td><span class="badge ${pCls}" style="font-size:10px;">${supplierEscape(r.priority)}</span></td>
+              <td><strong>${supplierEscape(r.display_name)}</strong><br><span style="font-size:10px;color:var(--outline);">${supplierEscape(r.sku)}</span></td>
+              <td style="text-align:right;">${r.current_stock} <span style="color:#0284c7;font-size:10.5px;">(+${r.incoming_po_qty} PO)</span></td>
+              <td style="text-align:right;">ROP ${r.reorder_point} · ${r.daily_demand}/d</td>
+              <td style="text-align:right;font-weight:700;">${r.days_until_stockout >= 900 ? '∞' : r.days_until_stockout + 'd'}</td>
+              <td style="text-align:right;font-weight:800;color:var(--primary);">${r.recommended_order_qty}</td>
+              <td style="text-align:right;font-weight:700;">₹${Number(r.estimated_po_cost || 0).toFixed(2)}</td>
+              <td style="font-size:11px;">${supplierEscape(r.supplier_name)}</td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="9" style="text-align:center;padding:20px;color:var(--outline);">All SKUs have healthy safety stock!</td></tr>';
+        }
+      } catch (e) {}
+    }
+
+    async function createSelectedAutoReorderPos() {
+      const checked = Array.from(document.querySelectorAll('.rr-pick-cb:checked')).map(cb => ({
+        product_name: cb.dataset.item,
+        ordered_qty: Number(cb.dataset.qty || 0),
+        unit_cost: Number(cb.dataset.cost || 0),
+        supplier_id: cb.dataset.sup ? Number(cb.dataset.sup) : null,
+      })).filter(x => x.ordered_qty > 0);
+      try {
+        const res = await fetch('/api/admin/analytics/reorder-recommendations/create-po', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify(checked.length ? { items: checked } : {
+            lead_time_days: Number(document.getElementById('rr-lead')?.value || 3),
+            safety_days: Number(document.getElementById('rr-safety')?.value || 4),
+            target_cover_days: Number(document.getElementById('rr-cover')?.value || 14),
+          }),
+        });
+        const data = await res.json();
+        showToast(data.message || 'Auto-PO result', data.success ? 'success' : 'error');
+        if (data.success) await Promise.all([loadReorderRecommendations(), loadPurchaseOrders(), loadAdvanceAuditLogs()]);
+      } catch (e) {}
+    }
+
+    async function loadSlowMovers() {
+      try {
+        const params = new URLSearchParams({
+          lookback_days: document.getElementById('sm-lookback')?.value || '30',
+        });
+        const q = (document.getElementById('sm-search')?.value || '').trim();
+        if (q) params.set('search', q);
+        const res = await fetch(`/api/admin/analytics/slow-movers?${params.toString()}`);
+        const data = await res.json();
+        if (!data.success) return;
+        const s = data.summary || {};
+        if (document.getElementById('sm-kpi-count')) document.getElementById('sm-kpi-count').textContent = s.slow_or_dead_count || 0;
+        if (document.getElementById('sm-kpi-dead')) document.getElementById('sm-kpi-dead').textContent = s.dead_stock_count || 0;
+        if (document.getElementById('sm-kpi-cost')) document.getElementById('sm-kpi-cost').textContent = '₹' + Number(s.total_tied_up_cost || 0).toFixed(2);
+        if (document.getElementById('sm-kpi-retail')) document.getElementById('sm-kpi-retail').textContent = '₹' + Number(s.total_tied_up_retail || 0).toFixed(2);
+
+        const tbody = document.getElementById('slow-movers-body');
+        const rows = data.products || [];
+        if (tbody) {
+          tbody.innerHTML = rows.length ? rows.slice(0, 40).map(p => {
+            const tCls = p.stagnation_tier === 'DEAD_STOCK' ? 'badge-error' : (p.stagnation_tier === 'CRITICAL_SLOW' ? 'badge-warning' : 'badge-neutral');
+            return `<tr>
+              <td><span class="badge ${tCls}" style="font-size:10px;">${supplierEscape(p.stagnation_tier)}</span></td>
+              <td><strong>${supplierEscape(p.display_name)}</strong><br><span style="font-size:10px;color:var(--outline);">${supplierEscape(p.sku)} · ${supplierEscape(p.category)}</span></td>
+              <td style="text-align:right;font-weight:700;">${p.current_stock}</td>
+              <td style="text-align:right;">${p.units_sold_in_window}</td>
+              <td style="text-align:right;">${p.days_of_supply >= 900 ? '999+' : p.days_of_supply + 'd'}</td>
+              <td style="text-align:right;font-weight:800;color:#b45309;">₹${Number(p.tied_up_cost_value || 0).toFixed(2)}</td>
+              <td>
+                <span style="font-size:10.5px;">${supplierEscape(p.recommended_action)}</span>
+                ${p.suggested_markdown_pct > 0 && p.suggested_markdown_pct < 100 ? ` <button class="select-btn" onclick="applySlowMoverMarkdown('${supplierEscape(p.item_name)}', ${p.suggested_markdown_pct})" style="background:#fef3c7;color:#92400e;font-size:10px;">-${p.suggested_markdown_pct}% Off</button>` : ''}
+              </td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--outline);">No stagnant or slow-moving stock detected!</td></tr>';
+        }
+      } catch (e) {}
+    }
+
+    async function applySlowMoverMarkdown(itemName, pct) {
+      try {
+        const res = await fetch('/api/admin/product/markdown', {
+          method: 'POST',
+          headers: {'Content-Type':'application/json'},
+          body: JSON.stringify({ name: itemName, discount_pct: pct }),
+        });
+        const data = await res.json();
+        showToast(data.message || 'Markdown applied', data.success ? 'success' : 'error');
+        if (data.success) await Promise.all([loadSlowMovers(), loadItems(), loadAdvanceAuditLogs()]);
+      } catch (e) {}
+    }
+
     /* ── Init ── */
     loadItems().then(() => populateBarcodeLabelProductSelect());
     loadDashboard();
@@ -6701,6 +7083,9 @@
     loadSalesAnalyticsDashboard();
     loadBestSellingProducts();
     loadAutomationRulesAndLogs();
+    loadSalesForecast();
+    loadReorderRecommendations();
+    loadSlowMovers();
   </script>
 
   <style>

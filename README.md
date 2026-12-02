@@ -185,6 +185,11 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **Best-Selling Product Analysis (`GET /api/admin/analytics/best-sellers`)**: Ranks SKUs by Units Sold, Revenue, Gross Profit, or Daily Velocity (`units/day`), assigns **ABC Pareto Classes (`A`/`B`/`C`)**, computes Days-of-Stock Cover & `CRITICAL_FAST_MOVER` alerts, discovers **Frequently Bought Together** market-basket pairs, and exports `.xlsx` workbooks (`?report_type=best_sellers`).
 - **Sales & Inventory Automation Engine (`AutomationRule`, `AutomationRunLog`, `/api/admin/automation/rules`, `/run`, `/logs`)**: Persistent configurable rules for **Daily Sales & Best-Sellers Executive Digest**, **Fast-Mover Replenishment Auto-PO / Alerting**, and **Slow-Mover Clearance Watch** with outbox/SMTP dispatch and forensic audit logs.
 
+### 28. 🔮 Slow-Moving Stock Analysis, Sales Forecasting & Automatic Reorder Recommendations
+- **Slow-Moving & Dead Stock Clearance Engine (`GET /api/admin/analytics/slow-movers`)**: Identifies stagnant stocked SKUs (`DEAD_STOCK`, `CRITICAL_SLOW`, `MODERATE_SLOW`), tracks `days_since_last_sale`, `days_of_supply`, tied-up wholesale/retail capital in integer paise, suggested markdown percentages, 1-click clearance markdown actions, automated `slow_mover_watch` HTML digest alerts, and `.xlsx` export (`?report_type=slow_movers`).
+- **Zero-Dependency Statistical Sales & Demand Forecast (`GET /api/admin/analytics/sales-forecast`)**: Pure Python stdlib least-squares linear trend regression + day-of-week seasonality multipliers + 80% prediction confidence bounds rendered on an interactive SVG Historical vs Dashed Forecast chart, paired with per-SKU 14-day demand projections and `.xlsx` export (`?report_type=sales_forecast`).
+- **Automatic Reorder Recommendations & 1-Click Auto-PO (`GET /api/admin/analytics/reorder-recommendations`, `POST .../create-po`)**: Calculates Reorder Point (`(Lead Time + Safety Days) × Velocity`) minus net available stock (`Current + Open Incoming POs`), ranks SKUs (`CRITICAL_STOCKOUT`, `HIGH`, `MEDIUM`, `OK`), links preferred suppliers, generates grouped `PO-REC-...` draft purchase orders in 1 click, and exports `.xlsx` replenishment plans (`?report_type=reorder_recommendations`).
+
 ---
 
 ## 📁 Project Structure
@@ -198,7 +203,7 @@ Grossary-Management-python-main/
 ├── run_tests.py            # Zero-dependency universal test runner
 ├── standalone_flask_shim.py# Standard-library Flask API emulator for inspection environments
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 32-test automated test suite
+├── test_system.py          # Comprehensive 33-test automated test suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── .secret_key         # Cryptographically generated session secret key (auto-generated)
@@ -300,6 +305,7 @@ python -m unittest test_system.py
 30. `test_30_barcode_labels_scanner_testing_and_supplier_payments`: Verifies EAN-13 & Code-128B vector SVG generation, printable A4/thermal barcode label sheets, physical HID keystroke-burst scanner diagnostics with checksum validation, and Supplier Payment Tracking (partial/full PO settlements, pending cheque clearance, overpayment rejection, vendor balances, and Excel payables export).
 31. `test_31_purchase_returns_expiry_alerts_transfers_and_audit`: Verifies vendor Purchase Returns with stock/FEFO deduction & AP credit notes, Automated Expiry Notification rules & MIME `.eml` digest dispatches, Inter-Store Stock Transfers (dispatch/in-transit/receive/cancel & branch balances), Advance Audit Interface reconciliation & filtering, and Excel exports across all new modules.
 32. `test_32_sales_chart_analytics_bestsellers_and_automation`: Verifies Interactive Sales Chart time-series across hourly/daily/weekly/monthly granularities, category & payment splits, Best-Selling Product velocity/ABC Pareto/stock-cover/market-basket pairs, configurable Analytics Automation execution (MIME `.eml` sales digest & fast-mover replenishment auto-PO creation), automation logs, RBAC guards, and Excel exports (`sales_analytics`, `best_sellers`).
+33. `test_33_slow_movers_sales_forecast_and_auto_reorder`: Verifies Slow-Moving & Dead Stock analysis (`DEAD_STOCK`, tied-up capital paise, clearance markdowns, `slow_mover_watch` digest dispatch), statistical Sales Forecasting (trend slope, day-of-week seasonality, 80% confidence bounds, SKU projections), Automatic Reorder Recommendations (`incoming_po_qty` deduction, `CRITICAL_STOCKOUT`/`HIGH` prioritization, 1-click `PO-REC-...` creation), RBAC guards, and Excel exports (`slow_movers`, `sales_forecast`, `reorder_recommendations`).
 
 ---
 

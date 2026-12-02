@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import importlib.util
 import json
+import math
 import os
 import re
 import secrets
@@ -6893,6 +6894,94 @@ def generate_excel_report_bytes(
             "percent_cols": [11, 12],
         })
         filename = f"GroceryPro_Best_Selling_Products_{today_tag}.xlsx"
+    elif r_type == "slow_movers":
+        sm = get_slow_moving_products_analysis(lookback_days=30, category=category, search=search, limit=200)
+        sheets.append({
+            "title": "Slow-Moving & Dead Stock",
+            "headers": ["Status", "SKU", "Product", "Category", "Stock", "Units Sold (Win)", "Days Since Sale", "Days of Supply", "Cost Tied Up", "Retail Value", "Suggested Markdown %", "Recommended Action"],
+            "rows": [
+                [
+                    p.get("stagnation_tier", ""),
+                    p.get("sku", ""),
+                    p.get("display_name", ""),
+                    p.get("category", ""),
+                    p.get("current_stock", 0),
+                    p.get("units_sold_in_window", 0),
+                    p.get("days_since_last_sale") if p.get("days_since_last_sale") is not None else "Never",
+                    p.get("days_of_supply", 0),
+                    p.get("tied_up_cost_value", 0.0),
+                    p.get("tied_up_retail_value", 0.0),
+                    p.get("suggested_markdown_pct", 0),
+                    p.get("recommended_action", ""),
+                ]
+                for p in sm.get("products", [])
+            ],
+            "currency_cols": [8, 9],
+        })
+        filename = f"GroceryPro_Slow_Moving_Stock_{today_tag}.xlsx"
+    elif r_type == "sales_forecast":
+        fc = get_sales_forecast_analysis(horizon_days=14, lookback_days=30, category=category)
+        sheets.append({
+            "title": "Daily Sales Forecast",
+            "headers": ["Date", "Type", "Projected / Actual Sales", "Lower Bound (80%)", "Upper Bound (80%)", "Projected Profit", "Predicted Orders"],
+            "rows": [
+                [
+                    r.get("date", ""),
+                    "FORECAST",
+                    r.get("forecast_sales", 0.0),
+                    r.get("lower_bound", 0.0),
+                    r.get("upper_bound", 0.0),
+                    r.get("forecast_profit", 0.0),
+                    r.get("forecast_orders", 0.0),
+                ]
+                for r in fc.get("forecast_series", [])
+            ],
+            "currency_cols": [2, 3, 4, 5],
+        })
+        sheets.append({
+            "title": "SKU Demand Forecast",
+            "headers": ["SKU", "Product", "Category", "Avg Daily Demand", "Forecast Horizon Units", "Current Stock", "Predicted Revenue"],
+            "rows": [
+                [
+                    s.get("sku", ""),
+                    s.get("display_name", ""),
+                    s.get("category", ""),
+                    s.get("avg_daily_demand", 0.0),
+                    s.get("forecast_units", 0),
+                    s.get("current_stock", 0),
+                    s.get("forecast_revenue", 0.0),
+                ]
+                for s in fc.get("sku_forecasts", [])
+            ],
+            "currency_cols": [6],
+        })
+        filename = f"GroceryPro_Sales_Forecast_{today_tag}.xlsx"
+    elif r_type == "reorder_recommendations":
+        rr = get_reorder_recommendations(category=category, search=search)
+        sheets.append({
+            "title": "Reorder Recommendations",
+            "headers": ["Priority", "SKU", "Product", "Category", "Stock", "Incoming PO", "Reorder Point", "Daily Demand", "Days to Stockout", "Recommended Order Qty", "Unit Cost", "Est PO Cost", "Suggested Supplier"],
+            "rows": [
+                [
+                    r.get("priority", ""),
+                    r.get("sku", ""),
+                    r.get("display_name", ""),
+                    r.get("category", ""),
+                    r.get("current_stock", 0),
+                    r.get("incoming_po_qty", 0),
+                    r.get("reorder_point", 0),
+                    r.get("daily_demand", 0.0),
+                    r.get("days_until_stockout", 0.0),
+                    r.get("recommended_order_qty", 0),
+                    r.get("unit_cost", 0.0),
+                    r.get("estimated_po_cost", 0.0),
+                    r.get("supplier_name", ""),
+                ]
+                for r in rr.get("recommendations", [])
+            ],
+            "currency_cols": [10, 11],
+        })
+        filename = f"GroceryPro_Auto_Reorder_Recommendations_{today_tag}.xlsx"
     elif r_type == "full_financial_pack":
         sheets.extend(_build_pnl_sheets()[:2])
         sheets.append(_build_product_profit_sheet())
@@ -8940,6 +9029,13 @@ def run_analytics_automations(rule_code=None, recipient_email=None, triggered_by
     """
     sa_data = get_sales_analytics_dashboard(period="30d", granularity="daily")
     bs_data = get_best_selling_products_analysis(period="30d", rank_by="units_sold", limit=2000)
+    slow_days = 30
+    with get_db() as db:
+        _ensure_automation_rules(db)
+        sm_rule = db.query(AutomationRule).filter(AutomationRule.rule_code == "slow_mover_watch").first()
+        if sm_rule and sm_rule.threshold_days:
+            slow_days = int(sm_rule.threshold_days)
+    sm_data = get_slow_moving_products_analysis(lookback_days=slow_days)
     runs_out = []
 
     with get_db() as db:
@@ -9048,15 +9144,31 @@ def run_analytics_automations(rule_code=None, recipient_email=None, triggered_by
                 )
 
             else:  # slow_mover_watch
-                slow = bs_data.get("slow_movers", [])
+                slow = sm_data.get("products", [])
+                outbox_rel = None
+                if slow:
+                    slow_list_html = "".join(
+                        f"<li><strong>{x['display_name']}</strong> ({x['stagnation_tier']}) — Stock: {x['current_stock']} u, Tied Cost: ₹{x['tied_up_cost_value']:,.2f}, Suggest {x['suggested_markdown_pct']}% markdown</li>"
+                        for x in slow[:10]
+                    )
+                    html_body = (
+                        f"<html><body style='font-family:Arial,sans-serif;padding:20px;'>"
+                        f"<h3>Slow-Moving &amp; Dead Stock Capital Recovery Report ({len(slow)} SKUs)</h3>"
+                        f"<p>Total Tied-Up Cost Capital: <strong>₹{sm_data['summary']['total_tied_up_cost']:,.2f}</strong></p>"
+                        f"<ul>{slow_list_html}</ul></body></html>"
+                    )
+                    _, outbox_rel, _ = _deliver_automation_email(
+                        db, target_email, f"[Clearance Watch] {len(slow)} Slow-Moving / Dead Stock SKUs",
+                        html_body, f"{len(slow)} slow-moving SKUs identified.", run_num, triggered_by
+                    )
                 run_row = AutomationRunLog(
                     run_number=run_num,
                     rule_code=rule.rule_code,
                     status="success",
-                    items_processed=len(bs_data.get("products", [])),
+                    items_processed=sm_data["summary"]["total_active_skus_checked"],
                     actions_taken=len(slow),
-                    summary=f"Identified {len(slow)} slow-moving stocked SKUs for markdown / bundle review",
-                    details_json=json.dumps({"slow_skus": [x["item_name"] for x in slow[:10]]}),
+                    summary=f"Identified {len(slow)} slow/dead stock SKUs (₹{sm_data['summary']['total_tied_up_cost']:.2f} capital tied up)",
+                    details_json=json.dumps({"slow_skus": [x["item_name"] for x in slow[:10]], "outbox_file": outbox_rel}),
                     triggered_by=triggered_by,
                     actor=actor,
                 )
@@ -9086,6 +9198,609 @@ def get_automation_logs(limit=50):
     with get_db() as db:
         rows = db.query(AutomationRunLog).order_by(desc(AutomationRunLog.id)).limit(min(max(int(limit or 50), 1), 200)).all()
         return {"success": True, "logs": [r.to_dict() for r in rows]}
+
+
+# ── Slow-Moving Stock, Sales Forecasting & Automatic Reorder Engine ──
+def get_slow_moving_products_analysis(
+    lookback_days=30,
+    category=None,
+    min_stock_only=True,
+    search=None,
+    limit=100,
+):
+    """
+    Analyze inventory stagnation, dead stock, tied-up capital, turnover ratios,
+    and actionable clearance markdown percentages over a configurable lookback window.
+    """
+    win_days = min(max(int(lookback_days or 30), 7), 365)
+    today_d = date.today()
+    start_str = (today_d - timedelta(days=win_days - 1)).strftime("%Y-%m-%d")
+    cat_filter = str(category or "").strip()
+    search_q = str(search or "").strip().lower()
+    max_n = min(max(int(limit or 100), 1), 500)
+
+    with get_db() as db:
+        prods = db.query(Product).filter(Product.is_active == 1).all()
+        prod_map = {p.name: p for p in prods}
+        all_sales = db.query(Sale).order_by(Sale.sold_at.asc()).all()
+
+        win_units = {}
+        last_sale_date = {}
+        for s in all_sales:
+            fin = _extract_sale_financials(s, prod_map.get(s.item_name))
+            if fin["qty"] <= 0:
+                continue
+            d_part = str(s.sold_at or "")[:10]
+            if d_part and (s.item_name not in last_sale_date or d_part > last_sale_date[s.item_name]):
+                last_sale_date[s.item_name] = d_part
+            if not d_part or d_part >= start_str:
+                win_units[s.item_name] = win_units.get(s.item_name, 0) + fin["qty"]
+
+        slow_items = []
+        tot_tied_cost = Decimal("0.00")
+        tot_tied_retail = Decimal("0.00")
+        dead_cnt = 0
+        crit_slow_cnt = 0
+        mod_slow_cnt = 0
+
+        for p in prods:
+            stock = int(p.stock or 0)
+            if min_stock_only and stock <= 0:
+                continue
+            p_cat = p.category or "General"
+            if cat_filter and p_cat.lower() != cat_filter.lower():
+                continue
+            p_sku = p.sku or f"GP-{p.id:05d}"
+            if search_q and search_q not in p.name.lower() and search_q not in p_sku.lower():
+                continue
+
+            sold_qty = int(win_units.get(p.name, 0))
+            vel = sold_qty / win_days
+            days_supply = round(stock / vel, 1) if vel > 0 else 999.0
+            last_d_str = last_sale_date.get(p.name)
+            days_since = None
+            if last_d_str:
+                try:
+                    days_since = max(0, (today_d - datetime.strptime(last_d_str, "%Y-%m-%d").date()).days)
+                except ValueError:
+                    days_since = None
+
+            unit_cost = to_decimal(p.purchase_cost)
+            unit_price = to_decimal(p.price)
+            tied_cost = (Decimal(stock) * unit_cost).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            tied_retail = (Decimal(stock) * unit_price).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            turnover = round(sold_qty / stock, 2) if stock > 0 else 0.0
+
+            p_dict = p.to_dict()
+            exp_status = p_dict.get("expiry_status", "NO_EXPIRY")
+
+            # Classify stagnation tier
+            if stock > 0 and sold_qty == 0:
+                tier = "DEAD_STOCK"
+                dead_cnt += 1
+            elif stock > 0 and (days_supply >= 90.0 or vel <= 0.15 or exp_status in ("EXPIRED", "EXPIRING_SOON")):
+                tier = "CRITICAL_SLOW"
+                crit_slow_cnt += 1
+            elif stock > 0 and (days_supply >= 30.0 or turnover < 0.5):
+                tier = "MODERATE_SLOW"
+                mod_slow_cnt += 1
+            else:
+                continue  # Moving healthily!
+
+            if exp_status == "EXPIRED":
+                rec_action = "WRITE_OFF_EXPIRED"
+                md_pct = 100
+            elif exp_status == "EXPIRING_SOON":
+                rec_action = "URGENT_CLEARANCE_MARKDOWN"
+                md_pct = 35
+            elif tier == "DEAD_STOCK":
+                rec_action = "CLEARANCE_OR_BUNDLE"
+                md_pct = 25
+            elif tier == "CRITICAL_SLOW":
+                rec_action = "MARKDOWN_PROMOTION"
+                md_pct = 20
+            else:
+                rec_action = "COMBO_UPSELL"
+                md_pct = 10
+
+            est_unlock = (tied_retail * (Decimal(100 - md_pct) / Decimal(100))).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if md_pct < 100 else Decimal("0.00")
+            tot_tied_cost += tied_cost
+            tot_tied_retail += tied_retail
+
+            slow_items.append({
+                "item_name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": p_sku,
+                "category": p_cat,
+                "current_stock": stock,
+                "unit_price": float(unit_price),
+                "unit_cost": float(unit_cost),
+                "units_sold_in_window": sold_qty,
+                "velocity_per_day": round(vel, 3),
+                "days_of_supply": days_supply,
+                "turnover_ratio": turnover,
+                "last_sold_date": last_d_str or "Never",
+                "days_since_last_sale": days_since,
+                "expiry_date": p.expiry_date or "",
+                "expiry_status": exp_status,
+                "stagnation_tier": tier,
+                "recommended_action": rec_action,
+                "suggested_markdown_pct": md_pct,
+                "tied_up_cost_value": float(tied_cost),
+                "tied_up_cost_paise": to_paise(tied_cost),
+                "tied_up_retail_value": float(tied_retail),
+                "tied_up_retail_paise": to_paise(tied_retail),
+                "estimated_recovery_value": float(est_unlock),
+            })
+
+        tier_rank = {"DEAD_STOCK": 0, "CRITICAL_SLOW": 1, "MODERATE_SLOW": 2}
+        slow_items.sort(key=lambda x: (tier_rank.get(x["stagnation_tier"], 9), -x["tied_up_cost_paise"], -x["days_of_supply"]))
+
+        return {
+            "success": True,
+            "lookback_days": win_days,
+            "summary": {
+                "total_active_skus_checked": len(prods),
+                "slow_or_dead_count": len(slow_items),
+                "dead_stock_count": dead_cnt,
+                "critical_slow_count": crit_slow_cnt,
+                "moderate_slow_count": mod_slow_cnt,
+                "total_tied_up_cost": float(tot_tied_cost),
+                "total_tied_up_cost_paise": to_paise(tot_tied_cost),
+                "total_tied_up_retail": float(tot_tied_retail),
+                "total_tied_up_retail_paise": to_paise(tot_tied_retail),
+            },
+            "products": slow_items[:max_n],
+        }
+
+
+def get_sales_forecast_analysis(horizon_days=14, lookback_days=30, category=None):
+    """
+    Generate zero-dependency statistical time-series Sales Forecast & SKU Demand Forecast:
+    - Aggregates continuous daily sales series over lookback window
+    - Fits least-squares linear trend + day-of-week seasonality index + 80% confidence interval
+    - Projects daily gross sales, profit, order volume, and per-SKU unit demand for horizon_days
+    """
+    h_days = min(max(int(horizon_days or 14), 1), 90)
+    l_days = min(max(int(lookback_days or 30), 7), 180)
+    today_d = date.today()
+    start_d = today_d - timedelta(days=l_days - 1)
+    start_str = start_d.strftime("%Y-%m-%d")
+    cat_filter = str(category or "").strip()
+
+    with get_db() as db:
+        prods = db.query(Product).filter(Product.is_active == 1).all()
+        prod_map = {p.name: p for p in prods}
+        sales = db.query(Sale).filter(Sale.sold_at >= f"{start_str} 00:00:00").all()
+
+        # Pre-seed continuous calendar days so zero-sale days are modeled honestly
+        daily_map = {}
+        for offset in range(l_days):
+            d_str = (start_d + timedelta(days=offset)).strftime("%Y-%m-%d")
+            daily_map[d_str] = {"gross": Decimal("0.00"), "net": Decimal("0.00"), "cogs": Decimal("0.00"), "orders": set(), "units": 0}
+
+        sku_units = {}
+        for s in sales:
+            prod_obj = prod_map.get(s.item_name)
+            item_cat = (prod_obj.category if prod_obj and prod_obj.category else "General")
+            if cat_filter and item_cat.lower() != cat_filter.lower():
+                continue
+            fin = _extract_sale_financials(s, prod_obj)
+            if fin["qty"] <= 0:
+                continue
+            d_part = str(s.sold_at or "")[:10]
+            if d_part in daily_map:
+                b = daily_map[d_part]
+                b["gross"] += fin["gross"]
+                b["net"] += fin["net_rev"]
+                b["cogs"] += fin["cogs"]
+                b["orders"].add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
+                b["units"] += fin["qty"]
+            sku_units[s.item_name] = sku_units.get(s.item_name, 0) + fin["qty"]
+
+        sorted_dates = sorted(daily_map.keys())
+        y_vals = [float(daily_map[d]["gross"]) for d in sorted_dates]
+        profit_vals = [float(daily_map[d]["net"] - daily_map[d]["cogs"]) for d in sorted_dates]
+        order_vals = [len(daily_map[d]["orders"]) for d in sorted_dates]
+
+        # Focus regression on active span starting from first day with non-zero sales (if any) so brand-new stores don't over-smooth toward zero
+        first_nz = next((idx for idx, val in enumerate(y_vals) if val > 0), max(0, len(y_vals) - 7))
+        active_y = y_vals[first_nz:]
+        active_dates = sorted_dates[first_nz:]
+        active_p = profit_vals[first_nz:]
+        active_o = order_vals[first_nz:]
+
+        n = len(active_y)
+        mean_y = sum(active_y) / n if n else 0.0
+        mean_margin = (sum(active_p) / sum(active_y)) if sum(active_y) > 0 else 0.20
+        avg_ord_val = (sum(active_y) / sum(active_o)) if sum(active_o) > 0 else max(mean_y, 1.0)
+
+        # Linear least squares regression y = a + b*x
+        if n >= 2:
+            x_mean = (n - 1) / 2.0
+            num = sum((i - x_mean) * (active_y[i] - mean_y) for i in range(n))
+            den = sum((i - x_mean) ** 2 for i in range(n))
+            raw_slope = (num / den) if den > 0 else 0.0
+            # Dampen extreme slope spikes on short active history (e.g. single-day test spikes)
+            max_slope = max(mean_y * 0.12, 1.0)
+            slope = max(-max_slope, min(max_slope, raw_slope))
+            intercept = mean_y - slope * x_mean
+        else:
+            slope = 0.0
+            intercept = mean_y
+
+        # Residual standard error for 80% prediction interval (z ~ 1.28)
+        residuals = [active_y[i] - max(0.0, intercept + slope * i) for i in range(n)]
+        rmse = math.sqrt(sum(r * r for r in residuals) / max(1, n - 1)) if n > 1 else mean_y * 0.20
+        if rmse <= 0.0:
+            rmse = mean_y * 0.15
+
+        # Day-of-week seasonal index (bounded [0.75, 1.35])
+        dow_buckets = {d: [] for d in range(7)}
+        for d_str, y_v in zip(active_dates, active_y):
+            try:
+                dow = datetime.strptime(d_str, "%Y-%m-%d").weekday()
+                dow_buckets[dow].append(y_v)
+            except ValueError:
+                pass
+        dow_factors = {}
+        for dow in range(7):
+            vals = dow_buckets[dow]
+            if vals and mean_y > 0:
+                ratio = (sum(vals) / len(vals)) / mean_y
+                dow_factors[dow] = max(0.75, min(1.35, ratio))
+            else:
+                dow_factors[dow] = 1.0
+
+        historical_series = [
+            {
+                "date": d_str,
+                "actual_sales": round(y_vals[i], 2),
+                "actual_profit": round(profit_vals[i], 2),
+                "orders_count": order_vals[i],
+            }
+            for i, d_str in enumerate(sorted_dates)
+        ]
+
+        forecast_series = []
+        tot_fc_sales = Decimal("0.00")
+        tot_fc_profit = Decimal("0.00")
+        tot_fc_orders = 0.0
+
+        for step in range(1, h_days + 1):
+            fut_d = today_d + timedelta(days=step)
+            fut_str = fut_d.strftime("%Y-%m-%d")
+            x_idx = (n - 1) + step
+            base_proj = max(0.0, intercept + slope * x_idx)
+            # If mean_y > 0 and linear trend decayed far, anchor gently with moving mean
+            blended = 0.7 * base_proj + 0.3 * mean_y
+            seasonal = blended * dow_factors.get(fut_d.weekday(), 1.0)
+            proj_dec = to_decimal(max(0.0, seasonal))
+            margin_band = 1.28 * rmse * math.sqrt(1.0 + step / max(n, 7))
+            low_dec = to_decimal(max(0.0, float(proj_dec) - margin_band))
+            high_dec = to_decimal(float(proj_dec) + margin_band)
+            prof_dec = (proj_dec * to_decimal(max(0.0, mean_margin))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            est_ords = round(float(proj_dec) / avg_ord_val, 1) if avg_ord_val > 0 else 0.0
+
+            tot_fc_sales += proj_dec
+            tot_fc_profit += prof_dec
+            tot_fc_orders += est_ords
+
+            forecast_series.append({
+                "date": fut_str,
+                "forecast_sales": float(proj_dec),
+                "forecast_sales_paise": to_paise(proj_dec),
+                "lower_bound": float(low_dec),
+                "upper_bound": float(high_dec),
+                "forecast_profit": float(prof_dec),
+                "forecast_orders": est_ords,
+            })
+
+        growth_factor = 1.0 + max(-0.25, min(0.50, (slope / mean_y))) if mean_y > 0 else 1.0
+        obs_active_days = max(1, len(active_dates))
+
+        sku_forecasts = []
+        for p in prods:
+            p_cat = p.category or "General"
+            if cat_filter and p_cat.lower() != cat_filter.lower():
+                continue
+            sold_q = int(sku_units.get(p.name, 0))
+            if sold_q <= 0:
+                continue
+            avg_daily = (sold_q / obs_active_days) * growth_factor
+            pred_units = max(1, int(math.ceil(avg_daily * h_days)))
+            pred_rev = (Decimal(pred_units) * to_decimal(p.price)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            sku_forecasts.append({
+                "item_name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": p.sku or f"GP-{p.id:05d}",
+                "category": p_cat,
+                "current_stock": int(p.stock or 0),
+                "avg_daily_demand": round(avg_daily, 2),
+                "forecast_units": pred_units,
+                "forecast_revenue": float(pred_rev),
+                "forecast_revenue_paise": to_paise(pred_rev),
+            })
+        sku_forecasts.sort(key=lambda x: x["forecast_units"], reverse=True)
+
+        trend_dir = "UPWARD" if slope > (mean_y * 0.015) else ("DOWNWARD" if slope < -(mean_y * 0.015) else "STABLE")
+        return {
+            "success": True,
+            "horizon_days": h_days,
+            "lookback_days": l_days,
+            "summary": {
+                "historical_avg_daily_sales": round(mean_y, 2),
+                "daily_trend_slope": round(slope, 2),
+                "trend_direction": trend_dir,
+                "forecast_total_revenue": float(tot_fc_sales),
+                "forecast_total_revenue_paise": to_paise(tot_fc_sales),
+                "forecast_total_profit": float(tot_fc_profit),
+                "forecast_total_profit_paise": to_paise(tot_fc_profit),
+                "forecast_estimated_orders": round(tot_fc_orders, 1),
+            },
+            "historical_series": historical_series,
+            "forecast_series": forecast_series,
+            "sku_forecasts": sku_forecasts[:30],
+        }
+
+
+def get_reorder_recommendations(
+    lead_time_days=3,
+    safety_days=4,
+    target_cover_days=14,
+    lookback_days=30,
+    category=None,
+    only_needs_reorder=False,
+    search=None,
+):
+    """
+    Compute data-driven Automatic Reorder Recommendations per SKU:
+    - Factors in SKU demand velocity + active open/partial incoming Purchase Orders
+    - Calculates Reorder Point (ROP), Days Until Stockout, Net Available Inventory, and Recommended Order Qty
+    - Links suggested supplier & exact Decimal/paise estimated PO spend
+    """
+    lt_days = min(max(int(lead_time_days or 3), 1), 60)
+    sf_days = min(max(int(safety_days or 4), 1), 60)
+    cov_days = min(max(int(target_cover_days or 14), lt_days + sf_days), 120)
+    win_days = min(max(int(lookback_days or 30), 7), 180)
+    start_str = (date.today() - timedelta(days=win_days - 1)).strftime("%Y-%m-%d")
+    cat_filter = str(category or "").strip()
+    search_q = str(search or "").strip().lower()
+
+    with get_db() as db:
+        prods = db.query(Product).filter(Product.is_active == 1).all()
+        prod_map = {p.name: p for p in prods}
+        sales = db.query(Sale).filter(Sale.sold_at >= f"{start_str} 00:00:00").all()
+
+        active_days_seen = {str(s.sold_at or "")[:10] for s in sales if s.sold_at}
+        span = max(1, len(active_days_seen))
+        sold_units = {}
+        for s in sales:
+            fin = _extract_sale_financials(s, prod_map.get(s.item_name))
+            if fin["qty"] > 0:
+                sold_units[s.item_name] = sold_units.get(s.item_name, 0) + fin["qty"]
+
+        # Open / partial Purchase Orders -> incoming stock & preferred supplier mapping
+        suppliers = db.query(Supplier).filter(Supplier.is_active == 1).order_by(Supplier.id.asc()).all()
+        sup_by_id = {s.id: s for s in suppliers}
+        sup_by_name = {s.name.lower(): s for s in suppliers}
+        default_sup = suppliers[0] if suppliers else None
+
+        open_pos = db.query(PurchaseOrder).filter(PurchaseOrder.status.in_(["open", "partial"])).all()
+        all_pos = db.query(PurchaseOrder).order_by(desc(PurchaseOrder.id)).all()
+        po_map = {po.id: po for po in all_pos}
+        open_po_ids = {po.id for po in open_pos}
+
+        incoming_by_prod = {}
+        pref_sup_by_prod = {}
+        for l in db.query(PurchaseOrderLine).order_by(desc(PurchaseOrderLine.id)).all():
+            po = po_map.get(l.purchase_order_id)
+            if l.purchase_order_id in open_po_ids:
+                rem = max(0, int(l.ordered_qty or 0) - int(l.received_qty or 0))
+                incoming_by_prod[l.product_name] = incoming_by_prod.get(l.product_name, 0) + rem
+            if l.product_name not in pref_sup_by_prod and po and po.supplier_id in sup_by_id:
+                pref_sup_by_prod[l.product_name] = sup_by_id[po.supplier_id]
+
+        # Check batch supplier names as fallback
+        for b in db.query(ProductBatch).filter(ProductBatch.supplier_name.isnot(None)).order_by(desc(ProductBatch.id)).all():
+            if b.product_name not in pref_sup_by_prod and b.supplier_name:
+                m = sup_by_name.get(b.supplier_name.strip().lower())
+                if m:
+                    pref_sup_by_prod[b.product_name] = m
+
+        recs = []
+        tot_est_spend = Decimal("0.00")
+        crit_cnt = 0
+        high_cnt = 0
+        med_cnt = 0
+        needs_cnt = 0
+
+        for p in prods:
+            p_cat = p.category or "General"
+            if cat_filter and p_cat.lower() != cat_filter.lower():
+                continue
+            p_sku = p.sku or f"GP-{p.id:05d}"
+            if search_q and search_q not in p.name.lower() and search_q not in p_sku.lower():
+                continue
+
+            cur_stock = int(p.stock or 0)
+            min_stk = int(p.min_stock or 3)
+            incoming = int(incoming_by_prod.get(p.name, 0))
+            net_avail = cur_stock + incoming
+            sold_q = int(sold_units.get(p.name, 0))
+            daily_demand = sold_q / span if sold_q > 0 else 0.0
+
+            rop = max(min_stk, int(math.ceil(daily_demand * (lt_days + sf_days))))
+            target_stock = max(min_stk * 3, int(math.ceil(daily_demand * (cov_days + sf_days))))
+            days_to_out = round(cur_stock / daily_demand, 1) if daily_demand > 0 else (999.0 if cur_stock > 0 else 0.0)
+
+            needs = bool(net_avail <= min_stk or (daily_demand > 0 and net_avail <= rop) or cur_stock == 0)
+            if only_needs_reorder and not needs:
+                continue
+
+            rec_qty = max(0, target_stock - net_avail) if needs else 0
+            if cur_stock <= 0 or (daily_demand > 0 and days_to_out <= 2.0 and incoming == 0):
+                priority = "CRITICAL_STOCKOUT"
+                if needs:
+                    crit_cnt += 1
+            elif needs and (net_avail <= min_stk or days_to_out <= (lt_days + 2)):
+                priority = "HIGH"
+                high_cnt += 1
+            elif needs:
+                priority = "MEDIUM"
+                med_cnt += 1
+            else:
+                priority = "OK"
+
+            if needs:
+                needs_cnt += 1
+
+            unit_cost = to_decimal(p.purchase_cost)
+            est_cost = (Decimal(rec_qty) * unit_cost).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            tot_est_spend += est_cost
+            sup = pref_sup_by_prod.get(p.name) or default_sup
+
+            recs.append({
+                "item_name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": p_sku,
+                "category": p_cat,
+                "current_stock": cur_stock,
+                "min_stock": min_stk,
+                "incoming_po_qty": incoming,
+                "net_available": net_avail,
+                "units_sold_in_window": sold_q,
+                "daily_demand": round(daily_demand, 2),
+                "days_until_stockout": days_to_out,
+                "reorder_point": rop,
+                "needs_reorder": needs,
+                "recommended_order_qty": rec_qty,
+                "unit_cost": float(unit_cost),
+                "unit_cost_paise": to_paise(unit_cost),
+                "estimated_po_cost": float(est_cost),
+                "estimated_po_cost_paise": to_paise(est_cost),
+                "priority": priority,
+                "supplier_id": sup.id if sup else None,
+                "supplier_name": sup.name if sup else "Unassigned",
+            })
+
+        prio_order = {"CRITICAL_STOCKOUT": 0, "HIGH": 1, "MEDIUM": 2, "OK": 3}
+        recs.sort(key=lambda r: (prio_order.get(r["priority"], 9), -r["daily_demand"], r["days_until_stockout"]))
+
+        return {
+            "success": True,
+            "parameters": {
+                "lead_time_days": lt_days,
+                "safety_days": sf_days,
+                "target_cover_days": cov_days,
+                "lookback_days": win_days,
+            },
+            "summary": {
+                "skus_evaluated": len(recs),
+                "skus_needing_reorder": needs_cnt,
+                "critical_count": crit_cnt,
+                "high_count": high_cnt,
+                "medium_count": med_cnt,
+                "total_recommended_units": sum(r["recommended_order_qty"] for r in recs),
+                "estimated_total_po_cost": float(tot_est_spend),
+                "estimated_total_po_cost_paise": to_paise(tot_est_spend),
+                "incoming_po_units_total": sum(incoming_by_prod.values()),
+            },
+            "recommendations": recs,
+        }
+
+
+def create_auto_reorder_purchase_orders(
+    items=None,
+    supplier_id=None,
+    lead_time_days=3,
+    safety_days=4,
+    target_cover_days=14,
+    actor="Admin",
+):
+    """
+    Convert Automatic Reorder Recommendations into real open Purchase Orders grouped by supplier.
+    """
+    if not items:
+        rec_data = get_reorder_recommendations(
+            lead_time_days=lead_time_days,
+            safety_days=safety_days,
+            target_cover_days=target_cover_days,
+            only_needs_reorder=True,
+        )
+        items = [
+            {
+                "product_name": r["item_name"],
+                "ordered_qty": r["recommended_order_qty"],
+                "unit_cost": r["unit_cost"],
+                "supplier_id": supplier_id or r["supplier_id"],
+            }
+            for r in rec_data.get("recommendations", [])
+            if r["recommended_order_qty"] > 0 and r["priority"] in ("CRITICAL_STOCKOUT", "HIGH")
+        ]
+
+    if not items:
+        return {"success": False, "message": "No critical/high reorder items available to generate a Purchase Order.", "status": 400}
+
+    with get_db() as db:
+        active_sups = db.query(Supplier).filter(Supplier.is_active == 1).order_by(Supplier.id.asc()).all()
+        if not active_sups:
+            return {"success": False, "message": "Register at least one active Supplier before generating Purchase Orders.", "status": 400}
+        sup_map = {s.id: s for s in active_sups}
+        fallback_sup = sup_map.get(int(supplier_id)) if (supplier_id and str(supplier_id).isdigit() and int(supplier_id) in sup_map) else active_sups[0]
+
+        grouped = {}
+        for row in items:
+            p_name = str(row.get("product_name") or row.get("item_name") or "").strip().lower()
+            qty = int(row.get("ordered_qty") or row.get("qty") or 0)
+            if not p_name or qty <= 0:
+                continue
+            prod = db.query(Product).filter(Product.name == p_name, Product.is_active == 1).first()
+            if not prod:
+                continue
+            cost_dec = to_decimal(row.get("unit_cost") if row.get("unit_cost") is not None else prod.purchase_cost)
+            sid = row.get("supplier_id") or supplier_id
+            sup = sup_map.get(int(sid)) if (sid and str(sid).isdigit() and int(sid) in sup_map) else fallback_sup
+            grouped.setdefault(sup.id, []).append((prod.name, qty, cost_dec))
+
+        if not grouped:
+            return {"success": False, "message": "No valid product lines provided for Purchase Order creation.", "status": 400}
+
+        created_orders = []
+        now_dt = datetime.now(timezone.utc)
+        for sid, lines in grouped.items():
+            sup = sup_map[sid]
+            ref = f"PO-REC-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+            po = PurchaseOrder(
+                supplier_id=sid,
+                reference=ref,
+                notes=f"Auto-Reorder Recommendation PO ({len(lines)} SKU(s))",
+            )
+            db.add(po)
+            db.flush()
+            po_lines = []
+            for p_name, qty, cost_dec in lines:
+                ln = PurchaseOrderLine(purchase_order_id=po.id, product_name=p_name, ordered_qty=qty, unit_cost=cost_dec)
+                db.add(ln)
+                db.flush()
+                po_lines.append(ln.to_dict())
+            created_orders.append(po.to_dict(supplier_name=sup.name, lines=po_lines))
+            _write_audit_log(
+                db,
+                category="purchasing",
+                action="AUTO_REORDER_PO_CREATED",
+                entity_type="purchase_order",
+                entity_id=ref,
+                summary=f"Auto-created PO {ref} for {sup.name} ({len(lines)} SKU(s))",
+                actor=actor,
+            )
+
+        return {
+            "success": True,
+            "message": f"Created {len(created_orders)} Purchase Order(s) from reorder recommendations.",
+            "orders": created_orders,
+        }
+
 
 
 

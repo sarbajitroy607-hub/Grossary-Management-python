@@ -2445,6 +2445,149 @@ class TestDatabaseAndAPI(unittest.TestCase):
             zf = zipfile.ZipFile(io.BytesIO(ex.data))
             self.assertIn("xl/workbook.xml", zf.namelist())
 
+    def test_33_slow_movers_sales_forecast_and_auto_reorder(self):
+        """
+        Verify Slow-Moving Stock Analysis, Sales Forecasting & Automatic Reorder Recommendations:
+        - RBAC enforcement on slow-movers, sales-forecast, reorder-recommendations & create-po endpoints
+        - Slow-moving & dead-stock classification (DEAD_STOCK, days_of_supply, tied_up_cost_paise, suggested_markdown_pct)
+        - Statistical Sales & Demand Forecasting (linear trend slope, seasonality buckets, 80% confidence bounds, SKU forecasts)
+        - Automatic Reorder Recommendations (demand velocity + lead/safety/cover days, incoming PO deduction, priority ranking)
+        - 1-Click Auto-Reorder PO creation (PO-REC-... + immediate incoming_po_qty reconciliation)
+        - slow_mover_watch automation rule dispatch & OOXML Excel exports (slow_movers, sales_forecast, reorder_recommendations)
+        """
+        import email
+        import email.policy
+        import io
+        import zipfile
+
+        uid = uuid.uuid4().hex[:6]
+
+        # 1. RBAC guards when logged out
+        self.assertEqual(self.client.get("/api/admin/analytics/slow-movers").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/analytics/sales-forecast").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/analytics/reorder-recommendations").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/analytics/reorder-recommendations/create-po", json={}).status_code, 403)
+
+        # Authenticate as Admin
+        self.assertEqual(self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"}).status_code, 200)
+
+        # 2. Seed supplier, a fast-selling low-stock SKU, and an unsold dead-stock SKU
+        sup_res = self.client.post("/api/admin/suppliers", json={"name": f"Forecast Vendor {uid}"})
+        self.assertIn(sup_res.status_code, (200, 201))
+        sup_json = sup_res.get_json()
+        sup_id = sup_json.get("supplier", {}).get("id") or sup_json.get("id")
+        self.assertIsNotNone(sup_id)
+
+        fast_item = f"avocado_{uid}"
+        dead_item = f"truffle_salt_{uid}"
+        self.client.post("/api/admin/product/create", json={
+            "name": fast_item,
+            "price": 150.0,
+            "purchase_cost": 90.0,
+            "stock": 50,
+            "min_stock": 4,
+            "category": "Produce",
+            "supplier_id": sup_id,
+        })
+        self.client.post("/api/admin/product/create", json={
+            "name": dead_item,
+            "price": 500.0,
+            "purchase_cost": 300.0,
+            "stock": 12,
+            "min_stock": 2,
+            "category": "Pantry",
+            "supplier_id": sup_id,
+        })
+
+        # Sell 47 units of fast_item leaving 3 units in stock -> strong demand + critical reorder need
+        self.client.post("/api/cart/clear")
+        self.client.post("/api/cart/add", json={"item": fast_item, "qty": 47})
+        chk = self.client.post("/api/checkout", json={"payment_method": "CASH"}).get_json()
+        self.assertTrue(chk["success"])
+
+        # 3. Slow-Moving & Dead Stock Analysis
+        sm_res = self.client.get(f"/api/admin/analytics/slow-movers?lookback_days=30&search={dead_item}")
+        self.assertEqual(sm_res.status_code, 200)
+        sm_data = sm_res.get_json()
+        self.assertTrue(sm_data["success"])
+        self.assertGreaterEqual(sm_data["summary"]["dead_stock_count"], 1)
+        self.assertGreater(sm_data["summary"]["total_tied_up_cost_paise"], 0)
+        dead_row = next(p for p in sm_data["products"] if p["item_name"] == dead_item)
+        self.assertEqual(dead_row["stagnation_tier"], "DEAD_STOCK")
+        self.assertEqual(dead_row["units_sold_in_window"], 0)
+        self.assertEqual(dead_row["tied_up_cost_paise"], 12 * 300 * 100)
+        self.assertGreater(dead_row["suggested_markdown_pct"], 0)
+
+        # 4. Statistical Sales & Demand Forecast
+        fc_res = self.client.get("/api/admin/analytics/sales-forecast?horizon_days=14&lookback_days=30")
+        self.assertEqual(fc_res.status_code, 200)
+        fc_data = fc_res.get_json()
+        self.assertTrue(fc_data["success"])
+        self.assertEqual(len(fc_data["forecast_series"]), 14)
+        self.assertGreaterEqual(fc_data["summary"]["forecast_total_revenue_paise"], 0)
+        self.assertIn(fc_data["summary"]["trend_direction"], ("UPWARD", "STABLE", "DOWNWARD"))
+        for b in fc_data["forecast_series"]:
+            self.assertLessEqual(b["lower_bound"], b["forecast_sales"])
+            self.assertLessEqual(b["forecast_sales"], b["upper_bound"])
+        self.assertTrue(any(s["item_name"] == fast_item for s in fc_data["sku_forecasts"]))
+
+        # 5. Automatic Reorder Recommendations & 1-Click Auto-PO Creation
+        rr_res = self.client.get(
+            f"/api/admin/analytics/reorder-recommendations?lead_time_days=3&safety_days=4&target_cover_days=14&search={fast_item}"
+        )
+        self.assertEqual(rr_res.status_code, 200)
+        rr_data = rr_res.get_json()
+        self.assertTrue(rr_data["success"])
+        fast_rec = next(r for r in rr_data["recommendations"] if r["item_name"] == fast_item)
+        self.assertTrue(fast_rec["needs_reorder"])
+        self.assertGreater(fast_rec["recommended_order_qty"], 0)
+        self.assertIn(fast_rec["priority"], ("CRITICAL_STOCKOUT", "HIGH"))
+        self.assertEqual(fast_rec["incoming_po_qty"], 0)
+
+        # Trigger 1-Click Auto-PO creation for fast_item
+        po_res = self.client.post("/api/admin/analytics/reorder-recommendations/create-po", json={
+            "supplier_id": sup_id,
+            "lead_time_days": 3,
+            "safety_days": 4,
+            "target_cover_days": 14,
+            "items": [{"item_name": fast_item, "qty": fast_rec["recommended_order_qty"]}],
+        })
+        self.assertEqual(po_res.status_code, 201)
+        po_data = po_res.get_json()
+        self.assertTrue(po_data["success"])
+        self.assertTrue(any(o["reference"].startswith("PO-REC-") for o in po_data["orders"]))
+
+        # Verify incoming_po_qty immediately updates so duplicate PO is not recommended
+        rr_after = self.client.get(
+            f"/api/admin/analytics/reorder-recommendations?lead_time_days=3&safety_days=4&target_cover_days=14&search={fast_item}"
+        ).get_json()
+        fast_after = next(r for r in rr_after["recommendations"] if r["item_name"] == fast_item)
+        self.assertEqual(fast_after["incoming_po_qty"], fast_rec["recommended_order_qty"])
+        self.assertFalse(fast_after["needs_reorder"])
+
+        # 6. Slow-Mover Watch Automation Rule dispatch + Excel exports
+        watch_email = f"slow_watch_{uid}@example.com"
+        self.client.post("/api/admin/automation/rules", json={
+            "rule_code": "slow_mover_watch",
+            "is_enabled": True,
+            "threshold_days": 30,
+            "recipient_email": watch_email,
+        })
+        run_res = self.client.post("/api/admin/automation/run", json={"triggered_by": "test_33_slow_watch"}).get_json()
+        slow_run = next(r for r in run_res["runs"] if r["rule_code"] == "slow_mover_watch")
+        self.assertEqual(slow_run["status"], "success")
+        eml_path = os.path.join(database.BASE_DIR, slow_run["details"]["outbox_file"])
+        self.assertTrue(os.path.exists(eml_path))
+        with open(eml_path, "rb") as f:
+            msg = email.message_from_bytes(f.read(), policy=email.policy.default)
+        self.assertEqual(msg["To"], watch_email)
+
+        for rep in ("slow_movers", "sales_forecast", "reorder_recommendations"):
+            ex = self.client.get(f"/api/admin/export/excel?report_type={rep}")
+            self.assertEqual(ex.status_code, 200, f"Excel export failed for {rep}")
+            zf = zipfile.ZipFile(io.BytesIO(ex.data))
+            self.assertIn("xl/workbook.xml", zf.namelist())
+
 
 if __name__ == "__main__":
     unittest.main()
