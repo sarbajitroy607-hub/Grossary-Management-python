@@ -167,6 +167,19 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **Accounts Payable Ledger (`SupplierPayment` model, `SPAY-...` vouchers)**: Tracks vendor settlements via NEFT/RTGS, UPI, Cheque, Cash, Card, or Credit Notes in exact `Decimal` & integer paise (`GET/POST /api/admin/supplier-payments`, `PUT /api/admin/supplier-payments/<id>`, `POST /api/admin/purchase-orders/<id>/pay`).
 - **PO Balance Reconciliation & Overpayment Guard**: Enriches Purchase Orders with `total_cost`, `paid_amount`, `balance_due`, and `payment_status` (`unpaid` / `partial` / `paid`), prevents accidental overpayment beyond remaining PO balance, supports pending cheque settlement, and exports multi-sheet Payables Excel workbooks (`?report_type=supplier_payments`).
 
+### 23. ↩️ Purchase Return Management (Return-to-Vendor / Debit Notes)
+- **Atomic Vendor Returns (`PurchaseReturn` model, `PRTN-...` vouchers)**: Deducts returned stock from catalog & matching/FEFO `ProductBatch` lots with immutable `purchase_return` inventory movements (`GET/POST /api/admin/purchase-returns`).
+- **Automated AP Credit Note Offset**: When `settlement_mode="credit_note"`, automatically records an offsetting `Credit Note` settlement against linked Purchase Order payables and exports Returns Excel workbooks (`?report_type=purchase_returns`).
+
+### 24. ⏰ Automated Expiry Notification Engine
+- **Scheduled & On-Demand Alert Rules (`ExpiryNotificationRule`, `ExpiryAlertDispatchLog`)**: Configurable lead-day thresholds (`1–90 days`), cooldown intervals (`check_interval_hours`), dashboard auto-checks, and SMTP / Outbox HTML digest emails with attached expiry action sheets (`/api/admin/expiry-notifications/config`, `/run`, `/logs`).
+
+### 25. 🚚 Inter-Store & Warehouse Stock Transfers
+- **Multi-Location Stock Registry (`StoreLocation`, `StoreStockBalance`, `StockTransfer`, `STRF-...`)**: Supports Flagship Store, Retail Branch Stores, and Cold-Chain Warehouses (`/api/admin/stores`, `/api/admin/stock-transfers`, `/receive`, `/cancel`) with immediate source stock reservation, in-transit locking, cancellation restock, and Excel export (`?report_type=stock_transfers`).
+
+### 26. 🛡️ Advance Audit Interface & Ledger Forensics
+- **Unified Forensic Stream (`AuditLog`, `AUD-...`)**: Records structured events across Purchasing, Transfers, Expiry Alerts, Inventory, and Security (`/api/admin/audit/logs`) alongside real-time cross-ledger reconciliation metrics and downloadable Excel Audit Trail workbooks (`?report_type=audit_trail`).
+
 ---
 
 ## 📁 Project Structure
@@ -180,7 +193,7 @@ Grossary-Management-python-main/
 ├── run_tests.py            # Zero-dependency universal test runner
 ├── standalone_flask_shim.py# Standard-library Flask API emulator for inspection environments
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 30-test automated test suite
+├── test_system.py          # Comprehensive 31-test automated test suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── .secret_key         # Cryptographically generated session secret key (auto-generated)
@@ -249,7 +262,7 @@ python run_tests.py
 python -m unittest test_system.py
 ```
 
-### Test Coverage (30 Comprehensive Tests)
+### Test Coverage (31 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -280,6 +293,7 @@ python -m unittest test_system.py
 28. `test_28_expense_management_and_refund_cancellations`: Verifies enhanced expense CRUD/status approvals, partial/full refunds with restock/damaged stock toggles, sequential credit notes (`CN-...`), customer self-cancellation, over-refund protection, and RBAC guards.
 29. `test_29_excel_export_upi_gateway_and_invoice_email`: Verifies native multi-sheet OOXML `.xlsx` report generation (`pnl`, `product_profit`, `financial_report`, `expenses`, `refunds`, `gst`, `inventory`, `full_financial_pack`), UPI gateway configuration/masking, NPCI `upi://pay` intent creation, HMAC-SHA256 & webhook verification, replay-safe checkout linkage, refund status sync, automated checkout invoice emails, MIME `.eml` attachments, and RBAC protections.
 30. `test_30_barcode_labels_scanner_testing_and_supplier_payments`: Verifies EAN-13 & Code-128B vector SVG generation, printable A4/thermal barcode label sheets, physical HID keystroke-burst scanner diagnostics with checksum validation, and Supplier Payment Tracking (partial/full PO settlements, pending cheque clearance, overpayment rejection, vendor balances, and Excel payables export).
+31. `test_31_purchase_returns_expiry_alerts_transfers_and_audit`: Verifies vendor Purchase Returns with stock/FEFO deduction & AP credit notes, Automated Expiry Notification rules & MIME `.eml` digest dispatches, Inter-Store Stock Transfers (dispatch/in-transit/receive/cancel & branch balances), Advance Audit Interface reconciliation & filtering, and Excel exports across all new modules.
 
 ---
 

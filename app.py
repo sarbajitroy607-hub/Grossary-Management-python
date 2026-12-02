@@ -88,7 +88,13 @@ from database import (
     get_email_config, update_email_config, send_invoice_email, get_email_delivery_logs,
     generate_excel_report_bytes,
     SUPPLIER_PAYMENT_METHODS, record_supplier_payment, update_supplier_payment_status, get_supplier_payments,
-    get_product_barcode_svg, build_barcode_labels_html, test_physical_barcode_scan
+    get_product_barcode_svg, build_barcode_labels_html, test_physical_barcode_scan,
+    log_audit_event, get_advance_audit_logs,
+    RETURN_SETTLEMENT_MODES, create_purchase_return, get_purchase_returns,
+    get_expiry_notification_config, update_expiry_notification_config,
+    evaluate_and_dispatch_expiry_notifications, get_expiry_notification_logs,
+    get_store_locations, create_store_location, dispatch_stock_transfer,
+    receive_stock_transfer, cancel_stock_transfer, get_stock_transfers
 )
 
 app = Flask(
@@ -329,9 +335,17 @@ def api_admin_login():
         if staff["role"] == "admin":
             session["admin"] = True
             session["cashier"] = True
+            try:
+                log_audit_event("security", "ADMIN_LOGIN", "staff", str(staff["id"]), f"Admin session started: {staff['email']}", actor=staff["name"], severity="INFO")
+            except Exception:
+                pass
             return jsonify({"success": True, "role": "admin", "user": staff})
         elif staff["role"] == "cashier":
             session["cashier"] = True
+            try:
+                log_audit_event("security", "CASHIER_LOGIN", "staff", str(staff["id"]), f"Cashier POS session started: {staff['email']}", actor=staff["name"], severity="INFO")
+            except Exception:
+                pass
             return jsonify({"success": True, "role": "cashier", "user": staff})
 
     return jsonify({"success": False, "message": "Invalid credentials. For Admin use admin@gmail.com / 123456; For Cashier use cashier@store.io / 123456"}), 401
@@ -498,6 +512,12 @@ def api_admin_sales():
 @app.route("/api/admin/dashboard")
 @admin_required
 def api_admin_dashboard():
+    try:
+        exp_cfg = get_expiry_notification_config().get("config", {})
+        if exp_cfg.get("is_enabled") and exp_cfg.get("auto_send_on_dashboard"):
+            evaluate_and_dispatch_expiry_notifications(triggered_by="auto_dashboard", force_send=False, actor="Scheduler")
+    except Exception:
+        pass
     return jsonify({"success": True, "dashboard": get_dashboard_metrics()})
 
 
@@ -1433,6 +1453,12 @@ def api_admin_supplier_payments():
         recorded_by=actor,
     )
     status_code = 201 if res.get("success") else res.get("status", 400)
+    if res.get("success"):
+        try:
+            p = res.get("payment", {})
+            log_audit_event("purchasing", "SUPPLIER_PAYMENT_RECORDED", "supplier_payment", p.get("payment_number"), f"Recorded ₹{p.get('amount', 0):.2f} via {p.get('payment_method')} to {p.get('supplier_name')}", actor=actor)
+        except Exception:
+            pass
     return jsonify(res), status_code
 
 
@@ -1473,6 +1499,12 @@ def api_admin_po_pay(order_id):
         recorded_by=actor,
     )
     status_code = 201 if res.get("success") else res.get("status", 400)
+    if res.get("success"):
+        try:
+            p = res.get("payment", {})
+            log_audit_event("purchasing", "SUPPLIER_PAYMENT_RECORDED", "supplier_payment", p.get("payment_number"), f"Recorded ₹{p.get('amount', 0):.2f} via {p.get('payment_method')} to {p.get('supplier_name')}", actor=actor)
+        except Exception:
+            pass
     return jsonify(res), status_code
 
 
@@ -1517,6 +1549,142 @@ def api_barcode_scanner_test():
     )
     status_code = 200 if res.get("success") else res.get("status", 400)
     return jsonify(res), status_code
+
+
+# ── Purchase Return Management APIs ──────────────────────────────────
+@app.route("/api/admin/purchase-returns", methods=["GET", "POST"])
+@admin_required
+def api_admin_purchase_returns():
+    if request.method == "GET":
+        res = get_purchase_returns(
+            supplier_id=request.args.get("supplier_id"),
+            search=request.args.get("search"),
+            limit=request.args.get("limit", 100),
+        )
+        return jsonify(res)
+
+    data = request.json or {}
+    actor = session.get("user_name") or session.get("admin_name") or session.get("user_email") or "Admin"
+    res = create_purchase_return(
+        supplier_id=data.get("supplier_id"),
+        product_name=data.get("product_name"),
+        quantity=data.get("quantity"),
+        unit_cost=data.get("unit_cost"),
+        purchase_order_id=data.get("purchase_order_id"),
+        batch_number=data.get("batch_number"),
+        settlement_mode=data.get("settlement_mode", "credit_note"),
+        reason=data.get("reason", "Damaged / Expired Stock Return"),
+        processed_by=actor,
+    )
+    status_code = 201 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+# ── Automated Expiry Notification APIs ───────────────────────────────
+@app.route("/api/admin/expiry-notifications/config", methods=["GET", "POST"])
+@admin_required
+def api_admin_expiry_notif_config():
+    if request.method == "GET":
+        return jsonify(get_expiry_notification_config())
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = update_expiry_notification_config(request.json or {}, actor=actor)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/expiry-notifications/run", methods=["POST"])
+@admin_required
+def api_admin_expiry_notif_run():
+    data = request.json or {} if request.is_json else {}
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = evaluate_and_dispatch_expiry_notifications(
+        triggered_by=data.get("triggered_by", "manual"),
+        force_send=bool(data.get("force_send", True)),
+        recipient_override=data.get("recipient_email"),
+        actor=actor,
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/expiry-notifications/logs", methods=["GET"])
+@admin_required
+def api_admin_expiry_notif_logs():
+    return jsonify(get_expiry_notification_logs(limit=request.args.get("limit", 50)))
+
+
+# ── Inter-Store Stock Transfer APIs ──────────────────────────────────
+@app.route("/api/admin/stores", methods=["GET", "POST"])
+@admin_required
+def api_admin_stores():
+    if request.method == "GET":
+        return jsonify({"success": True, "stores": get_store_locations()})
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = create_store_location(request.json or {}, actor=actor)
+    status_code = 201 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/stock-transfers", methods=["GET", "POST"])
+@admin_required
+def api_admin_stock_transfers():
+    if request.method == "GET":
+        res = get_stock_transfers(
+            status=request.args.get("status"),
+            store_id=request.args.get("store_id"),
+            search=request.args.get("search"),
+            limit=request.args.get("limit", 100),
+        )
+        return jsonify(res)
+
+    data = request.json or {}
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = dispatch_stock_transfer(
+        from_store_id=data.get("from_store_id"),
+        to_store_id=data.get("to_store_id"),
+        product_name=data.get("product_name"),
+        quantity=data.get("quantity"),
+        batch_number=data.get("batch_number"),
+        notes=data.get("notes", ""),
+        dispatched_by=actor,
+        immediate_complete=bool(data.get("immediate_complete", False)),
+    )
+    status_code = 201 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/stock-transfers/<int:transfer_id>/receive", methods=["POST"])
+@admin_required
+def api_admin_stock_transfer_receive(transfer_id):
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = receive_stock_transfer(transfer_id, received_by=actor)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/stock-transfers/<int:transfer_id>/cancel", methods=["POST"])
+@admin_required
+def api_admin_stock_transfer_cancel(transfer_id):
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = cancel_stock_transfer(transfer_id, actor=actor)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+# ── Advance Audit Interface & Ledger Forensics API ───────────────────
+@app.route("/api/admin/audit/logs", methods=["GET"])
+@admin_required
+def api_admin_advance_audit_logs():
+    res = get_advance_audit_logs(
+        category=request.args.get("category"),
+        severity=request.args.get("severity"),
+        actor=request.args.get("actor"),
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+        search=request.args.get("search"),
+        limit=request.args.get("limit", 150),
+    )
+    return jsonify(res)
 
 
 if __name__ == "__main__":

@@ -219,6 +219,18 @@
         <a href="#barcode-scanner-lab" class="nav-link" onclick="document.getElementById('barcode-scanner-lab').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">qr_code_2</span> Barcode Labels &amp; Scanner
         </a>
+        <a href="#purchase-returns" class="nav-link" onclick="document.getElementById('purchase-returns').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">keyboard_return</span> Purchase Returns
+        </a>
+        <a href="#expiry-notifications" class="nav-link" onclick="document.getElementById('expiry-notifications').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">notification_important</span> Expiry Alerts Auto
+        </a>
+        <a href="#stock-transfers" class="nav-link" onclick="document.getElementById('stock-transfers').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">swap_horiz</span> Stock Transfers
+        </a>
+        <a href="#advance-audit" class="nav-link" onclick="document.getElementById('advance-audit').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">policy</span> Advance Audit Lab
+        </a>
       </nav>
     </div>
     <div>
@@ -1657,6 +1669,265 @@
         </div>
       </section>
 
+      <!-- ═══ PURCHASE RETURN MANAGEMENT (RETURN-TO-VENDOR) ═══ -->
+      <section class="table-card mb-lg" id="purchase-returns" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:#b45309;">keyboard_return</span>
+              Purchase Return Management &amp; Vendor Debit Notes
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Atomically return damaged/expired stock to suppliers, deplete active FEFO batches &amp; auto-issue AP Credit Notes
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('purchase_returns')">
+              <span class="material-icons">table_view</span> Export Returns (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadPurchaseReturns()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openPurchaseReturnModal()">
+              <span class="material-icons">add_circle</span> Create Purchase Return
+            </button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:repeat(3,1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);">Total Return Vouchers</div>
+            <div style="font-size:18px;font-weight:800;margin-top:4px;" id="pr-kpi-count">0</div>
+          </div>
+          <div style="border:1px solid #fde68a;border-radius:10px;padding:12px;background:#fffbeb;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#b45309;">Units Returned to Vendors</div>
+            <div style="font-size:18px;font-weight:800;color:#b45309;margin-top:4px;" id="pr-kpi-units">0</div>
+          </div>
+          <div style="border:1px solid #bbf7d0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);">Total Recovery Value</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="pr-kpi-value">₹0.00</div>
+          </div>
+        </div>
+        <div style="overflow-x:auto;max-height:280px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Return #</th>
+                <th>Date</th>
+                <th>Supplier</th>
+                <th>Product &amp; Batch</th>
+                <th style="text-align:right;">Qty</th>
+                <th style="text-align:right;">Total Value</th>
+                <th>Settlement / Credit</th>
+                <th>Reason</th>
+              </tr>
+            </thead>
+            <tbody id="purchase-returns-body">
+              <tr><td colspan="8" style="text-align:center;padding:20px;color:var(--outline);">No vendor purchase returns recorded yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══ AUTOMATED EXPIRY NOTIFICATION ENGINE ═══ -->
+      <section class="table-card mb-lg" id="expiry-notifications" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:#dc2626;">notification_important</span>
+              Automated Expiry Notification Rules &amp; Alert Dispatch
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Rule-driven background expiry scans with automated HTML/MIME alert dispatches via SMTP or Outbox
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="loadExpiryNotificationConfig(); loadExpiryNotificationLogs();">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="runExpiryNotificationScanNow()" style="background:#b91c1c;">
+              <span class="material-icons">send</span> Run Scan &amp; Send Alert Now
+            </button>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1.2fr;gap:16px;padding:var(--space-lg);background:#fff;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;">
+            <div style="font-size:13px;font-weight:800;margin-bottom:10px;">Notification Schedule &amp; Thresholds</div>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Alert Lead Days (1–90)</label>
+                <input id="expn-lead-days" type="number" min="1" max="90" value="7" class="form-input" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Cooldown Interval (Hrs)</label>
+                <input id="expn-interval" type="number" min="1" max="168" value="24" class="form-input" style="font-size:12px;"/>
+              </div>
+              <div class="form-group" style="grid-column:span 2;">
+                <label class="form-label" style="font-size:11px;">Alert Recipient Email</label>
+                <input id="expn-email" class="form-input" placeholder="inventory-alerts@grocerypro.in" style="font-size:12px;"/>
+              </div>
+            </div>
+            <div style="display:flex;gap:12px;flex-wrap:wrap;font-size:12px;margin:10px 0;">
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="expn-enabled" checked/> Enabled</label>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="expn-include-expired" checked/> Include Expired</label>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="expn-auto-dash" checked/> Auto-Check on Admin Load</label>
+            </div>
+            <div style="display:flex;justify-content:space-between;align-items:center;">
+              <span id="expn-last-run" style="font-size:11px;color:var(--outline);">Never dispatched</span>
+              <button class="btn btn-primary btn-sm" onclick="saveExpiryNotificationConfig()">Save Expiry Rules</button>
+            </div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:12px;overflow:hidden;">
+            <div style="background:#f8fafc;padding:10px 12px;font-size:12px;font-weight:800;border-bottom:1px solid #e2e8f0;">Expiry Alert Dispatch History</div>
+            <div style="max-height:210px;overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Dispatch #</th>
+                    <th>Recipient</th>
+                    <th>Expired / Soon</th>
+                    <th>At-Risk Val</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="expn-logs-body">
+                  <tr><td colspan="5" style="text-align:center;padding:16px;color:var(--outline);">No expiry alerts dispatched yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ═══ INTER-STORE STOCK TRANSFER MANAGEMENT ═══ -->
+      <section class="table-card mb-lg" id="stock-transfers" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:#0284c7;">swap_horiz</span>
+              Inter-Store &amp; Warehouse Stock Transfers
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Transfer stock safely between Flagship Store, Retail Branches &amp; Cold-Chain Warehouses with in-transit locking
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('stock_transfers')">
+              <span class="material-icons">table_view</span> Export Transfers (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="openAddStoreModal()">
+              <span class="material-icons">add_business</span> Add Store / Node
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openStockTransferModal()">
+              <span class="material-icons">local_shipping</span> Dispatch Stock Transfer
+            </button>
+          </div>
+        </div>
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:10px var(--space-lg);display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+          <div id="store-nodes-strip" style="display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;"></div>
+          <div id="branch-stock-strip" style="display:flex;gap:8px;flex-wrap:wrap;font-size:11px;color:var(--outline);"></div>
+        </div>
+        <div style="overflow-x:auto;max-height:290px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Transfer #</th>
+                <th>Route (From → To)</th>
+                <th>Product &amp; Batch</th>
+                <th style="text-align:right;">Qty</th>
+                <th style="text-align:right;">Value</th>
+                <th>Status</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="stock-transfers-body">
+              <tr><td colspan="7" style="text-align:center;padding:20px;color:var(--outline);">No inter-store stock transfers yet.</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══ ADVANCE AUDIT INTERFACE & LEDGER FORENSICS ═══ -->
+      <section class="table-card mb-lg" id="advance-audit" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:var(--primary);">policy</span>
+              Advance Audit Interface &amp; System Forensics
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Unified cross-module forensic event trail &amp; real-time reconciliation across Inventory, Batches, Transfers, AP &amp; Security
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('audit_trail')">
+              <span class="material-icons">table_view</span> Export Audit (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadAdvanceAuditLogs()">
+              <span class="material-icons">refresh</span> Refresh Audit
+            </button>
+          </div>
+        </div>
+        <!-- Forensic Integrity Reconciliation Cards -->
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:var(--space-md) var(--space-lg);background:#fff;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Catalog vs Batch Units</div>
+            <div style="font-size:15px;font-weight:800;margin-top:4px;" id="aud-kpi-units">0 / 0</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#0284c7;">Stock Movements</div>
+            <div style="font-size:15px;font-weight:800;color:#0284c7;margin-top:4px;" id="aud-kpi-movs">0</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#b45309;">Vendor Returns / Transfers</div>
+            <div style="font-size:15px;font-weight:800;color:#b45309;margin-top:4px;" id="aud-kpi-ops">0 / 0</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--primary);">Audit Events Logged</div>
+            <div style="font-size:15px;font-weight:800;color:var(--primary);margin-top:4px;" id="aud-kpi-events">0</div>
+          </div>
+          <div style="border:1px solid #fecaca;border-radius:10px;padding:10px;background:#fef2f2;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#b91c1c;">Warnings / Critical</div>
+            <div style="font-size:15px;font-weight:800;color:#b91c1c;margin-top:4px;" id="aud-kpi-alerts">0 / 0</div>
+          </div>
+        </div>
+        <!-- Audit Filters -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:10px var(--space-lg);display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <input id="aud-filter-search" class="form-input" placeholder="Search Audit #, Action, Entity, Actor, Summary…" oninput="loadAdvanceAuditLogs()" style="width:260px;font-size:12px;"/>
+          <select id="aud-filter-category" class="form-input form-select" onchange="loadAdvanceAuditLogs()" style="width:auto;font-size:12px;">
+            <option value="all">All Categories</option>
+            <option value="purchasing">Purchasing &amp; Returns</option>
+            <option value="transfers">Stock Transfers</option>
+            <option value="expiry">Expiry Notifications</option>
+            <option value="security">Security &amp; Logins</option>
+            <option value="inventory">Inventory</option>
+          </select>
+          <select id="aud-filter-severity" class="form-input form-select" onchange="loadAdvanceAuditLogs()" style="width:auto;font-size:12px;">
+            <option value="ALL">All Severities</option>
+            <option value="INFO">INFO</option>
+            <option value="WARNING">WARNING</option>
+            <option value="CRITICAL">CRITICAL</option>
+          </select>
+        </div>
+        <div style="overflow-x:auto;max-height:310px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Audit #</th>
+                <th>Timestamp</th>
+                <th>Severity</th>
+                <th>Category / Action</th>
+                <th>Entity</th>
+                <th>Actor</th>
+                <th>Summary</th>
+              </tr>
+            </thead>
+            <tbody id="advance-audit-body">
+              <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--outline);">Loading forensic audit stream…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -1942,6 +2213,119 @@
         <button class="btn btn-primary btn-full" id="sp-pay-save-btn" onclick="submitSupplierPayment()">
           <span class="material-icons">payments</span> Record Supplier Payment
         </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ CREATE PURCHASE RETURN MODAL ═══ -->
+  <div class="modal-overlay" id="purchase-return-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closePurchaseReturnModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div class="modal-title">Create Vendor Purchase Return</div>
+      <p style="font-size:12px;color:var(--outline);margin:4px 0 14px;">Return defective/expired goods to vendor, deduct stock &amp; optionally issue an AP Credit Note.</p>
+      <div style="display:flex;flex-direction:column;gap:11px;">
+        <div class="form-group">
+          <label class="form-label">Supplier <span style="color:var(--error);">*</span></label>
+          <select id="pr-supplier" class="form-input form-select"></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Product <span style="color:var(--error);">*</span></label>
+          <select id="pr-product" class="form-input form-select" onchange="syncPurchaseReturnCost()"></select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="form-group">
+            <label class="form-label">Return Quantity <span style="color:var(--error);">*</span></label>
+            <input id="pr-qty" type="number" min="1" value="1" class="form-input"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Unit Cost (₹)</label>
+            <input id="pr-cost" type="number" min="0" step="0.01" class="form-input"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="form-group">
+            <label class="form-label">Settlement Mode</label>
+            <select id="pr-mode" class="form-input form-select">
+              <option value="credit_note">Vendor Credit Note (AP Offset)</option>
+              <option value="bank_refund">Bank / NEFT Refund</option>
+              <option value="cash_refund">Cash Refund</option>
+              <option value="replacement">Stock Replacement</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Batch # (Optional)</label>
+            <input id="pr-batch" class="form-input" placeholder="Leave blank for FEFO"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reason <span style="color:var(--error);">*</span></label>
+          <input id="pr-reason" class="form-input" value="Damaged / Near-Expiry Vendor Return"/>
+        </div>
+        <div id="pr-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full" id="pr-save-btn" onclick="submitPurchaseReturn()">Confirm Vendor Purchase Return</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ DISPATCH INTER-STORE TRANSFER MODAL ═══ -->
+  <div class="modal-overlay" id="stock-transfer-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeStockTransferModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div class="modal-title">Dispatch Inter-Store Stock Transfer</div>
+      <p style="font-size:12px;color:var(--outline);margin:4px 0 14px;">Move inventory between Main Flagship Store, Retail Branches, and Central Warehouse.</p>
+      <div style="display:flex;flex-direction:column;gap:11px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div class="form-group">
+            <label class="form-label">From Location</label>
+            <select id="trf-from" class="form-input form-select"></select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">To Location</label>
+            <select id="trf-to" class="form-input form-select"></select>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:10px;">
+          <div class="form-group">
+            <label class="form-label">Product</label>
+            <select id="trf-product" class="form-input form-select"></select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Quantity</label>
+            <input id="trf-qty" type="number" min="1" value="5" class="form-input"/>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Notes / Manifest</label>
+          <input id="trf-notes" class="form-input" placeholder="Optional dispatch manifest notes"/>
+        </div>
+        <label style="display:flex;align-items:center;gap:6px;font-size:12px;cursor:pointer;">
+          <input type="checkbox" id="trf-immediate"/> Complete transfer immediately (skip In-Transit queue)
+        </label>
+        <div id="trf-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full" id="trf-save-btn" onclick="submitStockTransfer()">Dispatch Stock Transfer</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ ADD STORE NODE MODAL ═══ -->
+  <div class="modal-overlay" id="add-store-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeAddStoreModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div class="modal-title">Add Store Branch / Warehouse</div>
+      <div style="display:flex;flex-direction:column;gap:11px;margin-top:10px;">
+        <div style="display:grid;grid-template-columns:0.8fr 1.2fr;gap:10px;">
+          <div class="form-group"><label class="form-label">Store Code *</label><input id="st-code" class="form-input" placeholder="e.g. BR-SOUTH"/></div>
+          <div class="form-group"><label class="form-label">Store Name *</label><input id="st-name" class="form-input" placeholder="e.g. South Koramangala Branch"/></div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Location Type</label>
+          <select id="st-type" class="form-input form-select">
+            <option value="branch_store">Retail Branch Store</option>
+            <option value="warehouse">Warehouse / Cold-Chain Depot</option>
+          </select>
+        </div>
+        <div class="form-group"><label class="form-label">Address</label><input id="st-addr" class="form-input" placeholder="Address / City"/></div>
+        <button class="btn btn-primary btn-full" onclick="submitNewStoreLocation()">Add Store Node</button>
       </div>
     </div>
   </div>
@@ -5564,6 +5948,283 @@
       });
     }
 
+    /* ── Purchase Return Management Controller ── */
+    async function loadPurchaseReturns() {
+      try {
+        const res = await fetch('/api/admin/purchase-returns');
+        const data = await res.json();
+        if (!data.success) return;
+        const s = data.summary || {};
+        if (document.getElementById('pr-kpi-count')) document.getElementById('pr-kpi-count').textContent = s.returns_count || 0;
+        if (document.getElementById('pr-kpi-units')) document.getElementById('pr-kpi-units').textContent = s.total_units_returned || 0;
+        if (document.getElementById('pr-kpi-value')) document.getElementById('pr-kpi-value').textContent = '₹' + Number(s.total_return_value || 0).toFixed(2);
+        const tbody = document.getElementById('purchase-returns-body');
+        const rows = data.returns || [];
+        if (tbody) {
+          tbody.innerHTML = rows.length ? rows.map(r => `<tr>
+            <td style="font-family:monospace;font-size:11px;font-weight:700;">${supplierEscape(r.return_number)}</td>
+            <td style="font-size:11px;">${supplierEscape(r.created_at)}</td>
+            <td style="font-weight:700;">${supplierEscape(r.supplier_name)}</td>
+            <td>${supplierEscape(r.display_name)}${r.batch_number ? '<br><span style="font-size:10px;color:var(--outline);font-family:monospace;">Lot: ' + supplierEscape(r.batch_number) + '</span>' : ''}</td>
+            <td style="text-align:right;font-weight:700;">${r.quantity}</td>
+            <td style="text-align:right;font-weight:700;color:#b45309;">₹${Number(r.total_return_amount || 0).toFixed(2)}</td>
+            <td style="font-size:11px;">${supplierEscape(r.settlement_mode)}${r.credit_payment_number ? '<br><span style="color:var(--primary);font-family:monospace;">' + supplierEscape(r.credit_payment_number) + '</span>' : ''}</td>
+            <td style="font-size:11px;">${supplierEscape(r.reason)}</td>
+          </tr>`).join('') : '<tr><td colspan="8" style="text-align:center;padding:20px;color:var(--outline);">No vendor purchase returns recorded yet.</td></tr>';
+        }
+      } catch (e) {}
+    }
+
+    function openPurchaseReturnModal() {
+      const activeSups = suppliers.filter(s => s.is_active);
+      if (!activeSups.length) { showToast('Add an active supplier first.', 'warning'); return; }
+      const sSel = document.getElementById('pr-supplier');
+      const pSel = document.getElementById('pr-product');
+      if (sSel) sSel.innerHTML = activeSups.map(s => `<option value="${s.id}">${supplierEscape(s.name)}</option>`).join('');
+      if (pSel) pSel.innerHTML = allItems.map(i => `<option value="${supplierEscape(i.name)}" data-cost="${i.purchase_cost || 0}">${supplierEscape(capitalize(i.name))} (Stock: ${i.stock})</option>`).join('');
+      syncPurchaseReturnCost();
+      document.getElementById('pr-error')?.classList.add('hidden');
+      document.getElementById('purchase-return-modal')?.classList.add('open');
+    }
+    function closePurchaseReturnModal() { document.getElementById('purchase-return-modal')?.classList.remove('open'); }
+    function syncPurchaseReturnCost() {
+      const pSel = document.getElementById('pr-product');
+      const cInp = document.getElementById('pr-cost');
+      if (pSel && cInp) cInp.value = Number(pSel.selectedOptions?.[0]?.dataset?.cost || 0).toFixed(2);
+    }
+    async function submitPurchaseReturn() {
+      const payload = {
+        supplier_id: Number(document.getElementById('pr-supplier')?.value || 0),
+        product_name: document.getElementById('pr-product')?.value,
+        quantity: Number(document.getElementById('pr-qty')?.value || 0),
+        unit_cost: document.getElementById('pr-cost')?.value,
+        settlement_mode: document.getElementById('pr-mode')?.value,
+        batch_number: document.getElementById('pr-batch')?.value.trim(),
+        reason: document.getElementById('pr-reason')?.value.trim(),
+      };
+      const err = document.getElementById('pr-error');
+      const btn = document.getElementById('pr-save-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/purchase-returns', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Purchase return failed.');
+        closePurchaseReturnModal();
+        showToast(data.message || 'Purchase return recorded.', 'success');
+        await Promise.all([loadPurchaseReturns(), loadItems(), loadBatches(), loadSupplierPayments(), loadPurchaseOrders(), loadAdvanceAuditLogs()]);
+      } catch (ex) {
+        if (err) { err.textContent = ex.message; err.classList.remove('hidden'); }
+      } finally { btn.disabled = false; }
+    }
+
+    /* ── Automated Expiry Notifications Controller ── */
+    async function loadExpiryNotificationConfig() {
+      try {
+        const res = await fetch('/api/admin/expiry-notifications/config');
+        const data = await res.json();
+        if (!data.success || !data.config) return;
+        const c = data.config;
+        if (document.getElementById('expn-lead-days')) document.getElementById('expn-lead-days').value = c.lead_days_warning || 7;
+        if (document.getElementById('expn-interval')) document.getElementById('expn-interval').value = c.check_interval_hours || 24;
+        if (document.getElementById('expn-email')) document.getElementById('expn-email').value = c.notify_email || '';
+        if (document.getElementById('expn-enabled')) document.getElementById('expn-enabled').checked = !!c.is_enabled;
+        if (document.getElementById('expn-include-expired')) document.getElementById('expn-include-expired').checked = !!c.include_expired;
+        if (document.getElementById('expn-auto-dash')) document.getElementById('expn-auto-dash').checked = !!c.auto_send_on_dashboard;
+        if (document.getElementById('expn-last-run')) document.getElementById('expn-last-run').textContent = c.last_dispatched_at ? `Last alert: ${c.last_dispatched_at}` : 'No alert dispatched yet';
+      } catch (e) {}
+    }
+    async function saveExpiryNotificationConfig() {
+      const payload = {
+        lead_days_warning: Number(document.getElementById('expn-lead-days')?.value || 7),
+        check_interval_hours: Number(document.getElementById('expn-interval')?.value || 24),
+        notify_email: document.getElementById('expn-email')?.value.trim(),
+        is_enabled: !!document.getElementById('expn-enabled')?.checked,
+        include_expired: !!document.getElementById('expn-include-expired')?.checked,
+        auto_send_on_dashboard: !!document.getElementById('expn-auto-dash')?.checked,
+      };
+      try {
+        const res = await fetch('/api/admin/expiry-notifications/config', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        const data = await res.json();
+        showToast(data.message || (data.success ? 'Saved' : 'Error'), data.success ? 'success' : 'error');
+        if (data.success) { loadExpiryNotificationConfig(); loadAdvanceAuditLogs(); }
+      } catch (e) {}
+    }
+    async function runExpiryNotificationScanNow() {
+      try {
+        const res = await fetch('/api/admin/expiry-notifications/run', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify({ force_send: true, triggered_by: 'manual' }) });
+        const data = await res.json();
+        showToast(data.message || 'Expiry scan complete', data.success ? 'success' : 'error');
+        await Promise.all([loadExpiryNotificationLogs(), loadExpiryNotificationConfig(), loadEmailLogs(), loadAdvanceAuditLogs()]);
+      } catch (e) {}
+    }
+    async function loadExpiryNotificationLogs() {
+      try {
+        const res = await fetch('/api/admin/expiry-notifications/logs?limit=25');
+        const data = await res.json();
+        const tbody = document.getElementById('expn-logs-body');
+        if (!tbody) return;
+        const rows = data.logs || [];
+        tbody.innerHTML = rows.length ? rows.map(l => `<tr>
+          <td style="font-family:monospace;font-size:11px;font-weight:700;">${supplierEscape(l.dispatch_number)}</td>
+          <td style="font-size:11px;">${supplierEscape(l.recipient_email)}</td>
+          <td style="font-size:11px;"><strong style="color:#b91c1c;">${l.expired_count}</strong> / <strong style="color:#b45309;">${l.expiring_soon_count}</strong></td>
+          <td style="font-size:11px;font-weight:700;">₹${Number(l.at_risk_value || 0).toFixed(2)}</td>
+          <td><span class="badge ${l.status === 'sent' || l.status === 'simulated_outbox' ? 'badge-success' : 'badge-neutral'}">${String(l.status || '').toUpperCase()}</span></td>
+        </tr>`).join('') : '<tr><td colspan="5" style="text-align:center;padding:16px;color:var(--outline);">No expiry alerts dispatched yet.</td></tr>';
+      } catch (e) {}
+    }
+
+    /* ── Inter-Store Stock Transfers Controller ── */
+    let storeLocations = [];
+    async function loadStoreLocations() {
+      try {
+        const res = await fetch('/api/admin/stores');
+        const data = await res.json();
+        if (!data.success) return;
+        storeLocations = data.stores || [];
+        const strip = document.getElementById('store-nodes-strip');
+        if (strip) {
+          strip.innerHTML = storeLocations.map(s => `<span class="badge ${s.is_primary ? 'badge-success' : 'badge-neutral'}" style="font-size:11px;">${supplierEscape(s.code)}: ${supplierEscape(s.name)}</span>`).join('');
+        }
+      } catch (e) {}
+    }
+    function openAddStoreModal() { document.getElementById('add-store-modal')?.classList.add('open'); }
+    function closeAddStoreModal() { document.getElementById('add-store-modal')?.classList.remove('open'); }
+    async function submitNewStoreLocation() {
+      const payload = {
+        code: document.getElementById('st-code')?.value.trim(),
+        name: document.getElementById('st-name')?.value.trim(),
+        location_type: document.getElementById('st-type')?.value,
+        address: document.getElementById('st-addr')?.value.trim(),
+      };
+      try {
+        const res = await fetch('/api/admin/stores', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        const data = await res.json();
+        showToast(data.message || 'Saved', data.success ? 'success' : 'error');
+        if (data.success) { closeAddStoreModal(); await loadStoreLocations(); loadAdvanceAuditLogs(); }
+      } catch (e) {}
+    }
+    async function loadStockTransfers() {
+      try {
+        const res = await fetch('/api/admin/stock-transfers?limit=60');
+        const data = await res.json();
+        if (!data.success) return;
+        const balStrip = document.getElementById('branch-stock-strip');
+        if (balStrip) {
+          const bals = data.branch_balances || [];
+          balStrip.innerHTML = bals.length ? ('Branch Stock: ' + bals.slice(0, 6).map(b => `<strong>${supplierEscape(b.store_code)}</strong> ${supplierEscape(b.display_name)}=${b.quantity}`).join(' · ')) : 'All active stock is held at Flagship Store.';
+        }
+        const tbody = document.getElementById('stock-transfers-body');
+        const rows = data.transfers || [];
+        if (tbody) {
+          tbody.innerHTML = rows.length ? rows.map(t => {
+            const stCls = t.status === 'completed' ? 'badge-success' : (t.status === 'in_transit' ? 'badge-warning' : 'badge-error');
+            return `<tr>
+              <td style="font-family:monospace;font-size:11px;font-weight:700;">${supplierEscape(t.transfer_number)}<br><span style="color:var(--outline);font-weight:400;">${supplierEscape(t.created_at)}</span></td>
+              <td style="font-size:11.5px;"><strong>${supplierEscape(t.from_store_name)}</strong> → <strong>${supplierEscape(t.to_store_name)}</strong></td>
+              <td>${supplierEscape(t.display_name)}${t.batch_number ? '<br><span style="font-size:10px;color:var(--outline);">Lot: ' + supplierEscape(t.batch_number) + '</span>' : ''}</td>
+              <td style="text-align:right;font-weight:800;">${t.quantity}</td>
+              <td style="text-align:right;font-weight:700;">₹${Number(t.total_value || 0).toFixed(2)}</td>
+              <td><span class="badge ${stCls}">${String(t.status || '').toUpperCase()}</span></td>
+              <td>
+                ${t.status === 'in_transit' ? `<div style="display:flex;gap:4px;"><button class="select-btn" onclick="confirmReceiveTransfer(${t.id})" style="background:#dcfce7;color:#15803d;">Receive</button><button class="select-btn" onclick="cancelInTransitTransfer(${t.id})" style="color:#b91c1c;">Cancel</button></div>` : `<span style="font-size:11px;color:var(--outline);">${supplierEscape(t.received_by || t.dispatched_by)}</span>`}
+              </td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--outline);">No inter-store stock transfers yet.</td></tr>';
+        }
+      } catch (e) {}
+    }
+    function openStockTransferModal() {
+      if (!storeLocations.length) { showToast('Store locations not loaded yet.', 'warning'); return; }
+      const fromSel = document.getElementById('trf-from');
+      const toSel = document.getElementById('trf-to');
+      const pSel = document.getElementById('trf-product');
+      const opts = storeLocations.map(s => `<option value="${s.id}">${supplierEscape(s.name)} (${supplierEscape(s.code)})</option>`).join('');
+      if (fromSel) fromSel.innerHTML = opts;
+      if (toSel) { toSel.innerHTML = opts; if (storeLocations.length > 1) toSel.selectedIndex = 1; }
+      if (pSel) pSel.innerHTML = allItems.map(i => `<option value="${supplierEscape(i.name)}">${supplierEscape(capitalize(i.name))} (Main Stock: ${i.stock})</option>`).join('');
+      document.getElementById('trf-error')?.classList.add('hidden');
+      document.getElementById('stock-transfer-modal')?.classList.add('open');
+    }
+    function closeStockTransferModal() { document.getElementById('stock-transfer-modal')?.classList.remove('open'); }
+    async function submitStockTransfer() {
+      const payload = {
+        from_store_id: Number(document.getElementById('trf-from')?.value || 0),
+        to_store_id: Number(document.getElementById('trf-to')?.value || 0),
+        product_name: document.getElementById('trf-product')?.value,
+        quantity: Number(document.getElementById('trf-qty')?.value || 0),
+        notes: document.getElementById('trf-notes')?.value.trim(),
+        immediate_complete: !!document.getElementById('trf-immediate')?.checked,
+      };
+      const err = document.getElementById('trf-error');
+      const btn = document.getElementById('trf-save-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/stock-transfers', { method: 'POST', headers: {'Content-Type':'application/json'}, body: JSON.stringify(payload) });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Transfer failed.');
+        closeStockTransferModal();
+        showToast(data.message || 'Transfer created.', 'success');
+        await Promise.all([loadStockTransfers(), loadItems(), loadBatches(), loadAdvanceAuditLogs()]);
+      } catch (ex) {
+        if (err) { err.textContent = ex.message; err.classList.remove('hidden'); }
+      } finally { btn.disabled = false; }
+    }
+    async function confirmReceiveTransfer(id) {
+      try {
+        const res = await fetch(`/api/admin/stock-transfers/${id}/receive`, { method: 'POST' });
+        const data = await res.json();
+        showToast(data.message || 'Transfer received', data.success ? 'success' : 'error');
+        if (data.success) await Promise.all([loadStockTransfers(), loadItems(), loadBatches(), loadAdvanceAuditLogs()]);
+      } catch (e) {}
+    }
+    async function cancelInTransitTransfer(id) {
+      if (!confirm('Cancel this in-transit transfer and restore stock to source?')) return;
+      try {
+        const res = await fetch(`/api/admin/stock-transfers/${id}/cancel`, { method: 'POST' });
+        const data = await res.json();
+        showToast(data.message || 'Transfer cancelled', data.success ? 'success' : 'error');
+        if (data.success) await Promise.all([loadStockTransfers(), loadItems(), loadBatches(), loadAdvanceAuditLogs()]);
+      } catch (e) {}
+    }
+
+    /* ── Advance Audit Interface Controller ── */
+    async function loadAdvanceAuditLogs() {
+      try {
+        const q = (document.getElementById('aud-filter-search')?.value || '').trim();
+        const cat = document.getElementById('aud-filter-category')?.value || 'all';
+        const sev = document.getElementById('aud-filter-severity')?.value || 'ALL';
+        const params = new URLSearchParams({ category: cat, severity: sev, limit: '100' });
+        if (q) params.set('search', q);
+        const res = await fetch(`/api/admin/audit/logs?${params.toString()}`);
+        const data = await res.json();
+        if (!data.success) return;
+        const rec = data.reconciliation || {};
+        if (document.getElementById('aud-kpi-units')) document.getElementById('aud-kpi-units').textContent = `${rec.catalog_active_units || 0} / ${rec.active_batch_units || 0}`;
+        if (document.getElementById('aud-kpi-movs')) document.getElementById('aud-kpi-movs').textContent = rec.stock_movements_total || 0;
+        if (document.getElementById('aud-kpi-ops')) document.getElementById('aud-kpi-ops').textContent = `${rec.purchase_returns_total || 0} / ${rec.stock_transfers_total || 0}`;
+        if (document.getElementById('aud-kpi-events')) document.getElementById('aud-kpi-events').textContent = rec.audit_events_total || 0;
+        if (document.getElementById('aud-kpi-alerts')) document.getElementById('aud-kpi-alerts').textContent = `${rec.warning_events || 0} / ${rec.critical_events || 0}`;
+
+        const tbody = document.getElementById('advance-audit-body');
+        const rows = data.logs || [];
+        if (tbody) {
+          tbody.innerHTML = rows.length ? rows.map(a => {
+            const sCls = a.severity === 'CRITICAL' ? 'badge-error' : (a.severity === 'WARNING' ? 'badge-warning' : 'badge-neutral');
+            return `<tr>
+              <td style="font-family:monospace;font-size:10.5px;font-weight:700;">${supplierEscape(a.audit_number)}</td>
+              <td style="font-size:11px;">${supplierEscape(a.created_at)}</td>
+              <td><span class="badge ${sCls}">${supplierEscape(a.severity)}</span></td>
+              <td style="font-size:11px;"><strong>${supplierEscape(a.category)}</strong><br><span style="font-family:monospace;color:var(--outline);">${supplierEscape(a.action)}</span></td>
+              <td style="font-size:11px;font-family:monospace;">${a.entity_id ? supplierEscape(a.entity_id) : '—'}</td>
+              <td style="font-size:11px;">${supplierEscape(a.actor)}</td>
+              <td style="font-size:11.5px;white-space:normal;max-width:260px;">${supplierEscape(a.summary)}</td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="7" style="text-align:center;padding:20px;color:var(--outline);">No forensic audit events match these filters.</td></tr>';
+        }
+      } catch (e) {}
+    }
+
     /* ── Init ── */
     loadItems().then(() => populateBarcodeLabelProductSelect());
     loadDashboard();
@@ -5584,6 +6245,11 @@
     loadEmailConfig();
     loadEmailLogs();
     setupAdminScannerDiag();
+    loadPurchaseReturns();
+    loadExpiryNotificationConfig();
+    loadExpiryNotificationLogs();
+    loadStoreLocations().then(() => loadStockTransfers());
+    loadAdvanceAuditLogs();
   </script>
 
   <style>

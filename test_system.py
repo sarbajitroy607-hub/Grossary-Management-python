@@ -1326,6 +1326,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertIn(8, versions)
         self.assertIn(9, versions)
         self.assertIn(10, versions)
+        self.assertIn(11, versions)
 
         # 2. Idempotent re-run
         run_res = database.run_migrations()
@@ -2128,6 +2129,196 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertEqual(ex_sp.status_code, 200)
         zf = zipfile.ZipFile(io.BytesIO(ex_sp.data))
         self.assertGreaterEqual(len([n for n in zf.namelist() if n.startswith("xl/worksheets/sheet")]), 2)
+
+    def test_31_purchase_returns_expiry_alerts_transfers_and_audit(self):
+        """
+        Verify Enterprise Supply-Chain Operations:
+        - Purchase Return Management (Return-to-Vendor, stock & FEFO deduction, auto AP Credit Note)
+        - Automated Expiry Notification Rules, Scan Evaluation & Outbox Digest Dispatch
+        - Inter-Store Stock Transfers (Dispatch -> In-Transit -> Receive / Cancel Restock & Store Nodes)
+        - Advance Audit Interface (Unified Forensic Audit Log + Ledger Reconciliation + Excel Exports)
+        """
+        import email
+        import email.policy
+        import io
+        import zipfile
+        from datetime import timedelta
+
+        uid = uuid.uuid4().hex[:6]
+
+        # 1. RBAC guards when logged out
+        self.assertEqual(self.client.get("/api/admin/purchase-returns").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/expiry-notifications/config").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/stock-transfers").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/audit/logs").status_code, 403)
+
+        # Login as Admin (also emits ADMIN_LOGIN audit event)
+        self.assertEqual(self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"}).status_code, 200)
+
+        # 2. Seed perishable SKU nearing expiry + supplier + PO
+        exp_soon_date = (datetime.now().date() + timedelta(days=3)).strftime("%Y-%m-%d")
+        prod_name = f"yogurt_{uid}"
+        p_res = self.client.post("/api/admin/product/create", json={
+            "name": prod_name,
+            "price": 60.00,
+            "purchase_cost": 40.00,
+            "stock": 5,
+            "category": "Dairy",
+            "expiry_date": exp_soon_date,
+        })
+        self.assertIn(p_res.status_code, (200, 201))
+
+        sup_res = self.client.post("/api/admin/suppliers", json={
+            "name": f"FreshDairy Co {uid}",
+            "email": f"dairy_{uid}@example.com",
+        })
+        self.assertIn(sup_res.status_code, (200, 201))
+        sup_id = sup_res.get_json()["supplier"]["id"]
+
+        po_res = self.client.post("/api/admin/purchase-orders", json={
+            "supplier_id": sup_id,
+            "lines": [{"product_name": prod_name, "ordered_qty": 10, "unit_cost": 100.00}],
+        })
+        self.assertEqual(po_res.status_code, 201)
+        po_obj = po_res.get_json()["order"]
+        po_id = po_obj["id"]
+        po_line_id = po_obj["lines"][0]["id"]
+
+        rec_res = self.client.post(f"/api/admin/purchase-orders/{po_id}/receive", json={
+            "receipts": [{"line_id": po_line_id, "received_qty": 10}],
+        })
+        self.assertEqual(rec_res.status_code, 200)
+        self.assertEqual(database.get_product(prod_name)["stock"], 15)  # 5 + 10
+
+        # 3. Purchase Return Management (Return 3 units to supplier with Credit Note)
+        pr_res = self.client.post("/api/admin/purchase-returns", json={
+            "supplier_id": sup_id,
+            "purchase_order_id": po_id,
+            "product_name": prod_name,
+            "quantity": 3,
+            "unit_cost": 100.00,
+            "settlement_mode": "credit_note",
+            "reason": "Damaged cartons during transit",
+        })
+        self.assertEqual(pr_res.status_code, 201)
+        pr_data = pr_res.get_json()["purchase_return"]
+        self.assertTrue(pr_data["return_number"].startswith("PRTN-"))
+        self.assertEqual(pr_data["total_return_amount_paise"], 30000)
+        self.assertTrue(pr_data["credit_payment_number"].startswith("SPAY-"))
+        self.assertEqual(database.get_product(prod_name)["stock"], 12)  # 15 - 3
+
+        # PO balance due reduced from 1000.00 (100000p) -> 700.00 (70000p)
+        po_after_ret = next(o for o in self.client.get("/api/admin/purchase-orders").get_json()["orders"] if o["id"] == po_id)
+        self.assertEqual(po_after_ret["paid_amount_paise"], 30000)
+        self.assertEqual(po_after_ret["balance_due_paise"], 70000)
+
+        # Over-return beyond current stock (99 > 12) must fail with 409
+        over_pr = self.client.post("/api/admin/purchase-returns", json={
+            "supplier_id": sup_id,
+            "product_name": prod_name,
+            "quantity": 99,
+        })
+        self.assertEqual(over_pr.status_code, 409)
+
+        # 4. Automated Expiry Notification Configuration & Alert Dispatch
+        alert_email = f"expiry_ops_{uid}@example.com"
+        exp_cfg = self.client.post("/api/admin/expiry-notifications/config", json={
+            "is_enabled": True,
+            "lead_days_warning": 7,
+            "include_expired": True,
+            "notify_email": alert_email,
+            "check_interval_hours": 12,
+        })
+        self.assertEqual(exp_cfg.status_code, 200)
+
+        run_exp = self.client.post("/api/admin/expiry-notifications/run", json={"force_send": True})
+        self.assertEqual(run_exp.status_code, 200)
+        run_data = run_exp.get_json()
+        self.assertTrue(run_data["dispatched"])
+        self.assertGreaterEqual(run_data["log"]["expiring_soon_count"], 1)
+        eml_path = os.path.join(database.BASE_DIR, run_data["log"]["outbox_file"])
+        self.assertTrue(os.path.exists(eml_path))
+        with open(eml_path, "rb") as f:
+            msg = email.message_from_bytes(f.read(), policy=email.policy.default)
+        self.assertEqual(msg["To"], alert_email)
+
+        # 5. Inter-Store Stock Transfer Management
+        stores = self.client.get("/api/admin/stores").get_json()["stores"]
+        main_store = next(s for s in stores if s["is_primary"])
+        branch_north = next(s for s in stores if s["code"] == "BR-NORTH")
+        wh_hub = next(s for s in stores if s["code"] == "WH-HUB")
+
+        new_branch = self.client.post("/api/admin/stores", json={
+            "code": f"BR-STH-{uid}".upper(),
+            "name": f"South Branch {uid}",
+            "location_type": "branch_store",
+        })
+        self.assertEqual(new_branch.status_code, 201)
+        branch_south_id = new_branch.get_json()["store"]["id"]
+
+        # Outbound dispatch 4 units Main -> North Branch (in_transit)
+        trf1 = self.client.post("/api/admin/stock-transfers", json={
+            "from_store_id": main_store["id"],
+            "to_store_id": branch_north["id"],
+            "product_name": prod_name,
+            "quantity": 4,
+        })
+        self.assertEqual(trf1.status_code, 201)
+        trf1_id = trf1.get_json()["transfer"]["id"]
+        self.assertEqual(trf1.get_json()["transfer"]["status"], "in_transit")
+        self.assertEqual(database.get_product(prod_name)["stock"], 8)  # 12 - 4
+
+        # Receive transfer at North Branch
+        rcv1 = self.client.post(f"/api/admin/stock-transfers/{trf1_id}/receive")
+        self.assertEqual(rcv1.status_code, 200)
+        self.assertEqual(rcv1.get_json()["transfer"]["status"], "completed")
+        trf_list = self.client.get("/api/admin/stock-transfers").get_json()
+        north_bal = next(b for b in trf_list["branch_balances"] if b["store_id"] == branch_north["id"] and b["product_name"] == prod_name)
+        self.assertEqual(north_bal["quantity"], 4)
+
+        # Dispatch 2 units Main -> South Branch then cancel -> restores Main Store stock
+        trf2 = self.client.post("/api/admin/stock-transfers", json={
+            "from_store_id": main_store["id"],
+            "to_store_id": branch_south_id,
+            "product_name": prod_name,
+            "quantity": 2,
+        })
+        trf2_id = trf2.get_json()["transfer"]["id"]
+        self.assertEqual(database.get_product(prod_name)["stock"], 6)
+        cnl2 = self.client.post(f"/api/admin/stock-transfers/{trf2_id}/cancel")
+        self.assertEqual(cnl2.status_code, 200)
+        self.assertEqual(cnl2.get_json()["transfer"]["status"], "cancelled")
+        self.assertEqual(database.get_product(prod_name)["stock"], 8)
+
+        # Inbound immediate transfer Warehouse -> Main Store (+5)
+        trf3 = self.client.post("/api/admin/stock-transfers", json={
+            "from_store_id": wh_hub["id"],
+            "to_store_id": main_store["id"],
+            "product_name": prod_name,
+            "quantity": 5,
+            "immediate_complete": True,
+        })
+        self.assertEqual(trf3.status_code, 201)
+        self.assertEqual(database.get_product(prod_name)["stock"], 13)  # 8 + 5
+
+        # 6. Advance Audit Interface & Ledger Forensics
+        aud_res = self.client.get("/api/admin/audit/logs").get_json()
+        self.assertTrue(aud_res["success"])
+        rec = aud_res["reconciliation"]
+        self.assertGreaterEqual(rec["purchase_returns_total"], 1)
+        self.assertGreaterEqual(rec["stock_transfers_total"], 3)
+        self.assertGreaterEqual(rec["expiry_notifications_sent"], 1)
+        self.assertGreater(rec["audit_events_total"], 0)
+
+        aud_purch = self.client.get("/api/admin/audit/logs?category=purchasing").get_json()["logs"]
+        self.assertTrue(any(l["action"] == "PURCHASE_RETURN_CREATED" for l in aud_purch))
+
+        # Excel exports for new modules
+        for rep in ("purchase_returns", "stock_transfers", "audit_trail"):
+            ex = self.client.get(f"/api/admin/export/excel?report_type={rep}")
+            self.assertEqual(ex.status_code, 200, f"Excel export failed for {rep}")
+            zf = zipfile.ZipFile(io.BytesIO(ex.data))
+            self.assertIn("xl/workbook.xml", zf.namelist())
 
 
 if __name__ == "__main__":
