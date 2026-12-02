@@ -94,7 +94,9 @@ from database import (
     get_expiry_notification_config, update_expiry_notification_config,
     evaluate_and_dispatch_expiry_notifications, get_expiry_notification_logs,
     get_store_locations, create_store_location, dispatch_stock_transfer,
-    receive_stock_transfer, cancel_stock_transfer, get_stock_transfers
+    receive_stock_transfer, cancel_stock_transfer, get_stock_transfers,
+    get_sales_analytics_dashboard, get_best_selling_products_analysis,
+    get_automation_rules, update_automation_rule, run_analytics_automations, get_automation_logs
 )
 
 app = Flask(
@@ -1685,6 +1687,69 @@ def api_admin_advance_audit_logs():
         limit=request.args.get("limit", 150),
     )
     return jsonify(res)
+
+
+# ── Interactive Sales Analytics, Best Sellers & Automation APIs ──────
+@app.route("/api/admin/analytics/sales-chart", methods=["GET"])
+@admin_required
+def api_admin_sales_chart_analytics():
+    res = get_sales_analytics_dashboard(
+        period=request.args.get("period"),
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+        granularity=request.args.get("granularity", "daily"),
+        category=request.args.get("category"),
+        payment_method=request.args.get("payment_method"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/analytics/best-sellers", methods=["GET"])
+@admin_required
+def api_admin_best_selling_products():
+    res = get_best_selling_products_analysis(
+        period=request.args.get("period"),
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+        category=request.args.get("category"),
+        rank_by=request.args.get("rank_by", "units_sold"),
+        search=request.args.get("search"),
+        limit=request.args.get("limit", 25),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/automation/rules", methods=["GET", "POST"])
+@admin_required
+def api_admin_automation_rules():
+    if request.method == "GET":
+        return jsonify(get_automation_rules())
+    data = request.json or {}
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = update_automation_rule(data.get("rule_code"), data, actor=actor)
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/automation/run", methods=["POST"])
+@admin_required
+def api_admin_automation_run():
+    data = request.json or {} if request.is_json else {}
+    actor = session.get("user_name") or session.get("user_email") or "Admin"
+    res = run_analytics_automations(
+        rule_code=data.get("rule_code"),
+        recipient_email=data.get("recipient_email"),
+        triggered_by=data.get("triggered_by", "manual"),
+        actor=actor,
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/automation/logs", methods=["GET"])
+@admin_required
+def api_admin_automation_logs():
+    return jsonify(get_automation_logs(limit=request.args.get("limit", 50)))
 
 
 if __name__ == "__main__":

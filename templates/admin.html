@@ -231,6 +231,9 @@
         <a href="#advance-audit" class="nav-link" onclick="document.getElementById('advance-audit').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">policy</span> Advance Audit Lab
         </a>
+        <a href="#sales-analytics-automation" class="nav-link" onclick="document.getElementById('sales-analytics-automation').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">insights</span> Sales Chart &amp; Best Sellers
+        </a>
       </nav>
     </div>
     <div>
@@ -1925,6 +1928,185 @@
               <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--outline);">Loading forensic audit stream…</td></tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- ═══ ANALYTICS & AUTOMATION: INTERACTIVE SALES CHART & BEST-SELLING PRODUCTS ═══ -->
+      <section class="table-card mb-lg" id="sales-analytics-automation" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:var(--primary);">insights</span>
+              Analytics &amp; Automation · Interactive Sales Chart &amp; Best-Selling Product Analysis
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Interactive vector SVG sales visualization, ABC Pareto velocity ranking, market-basket pairs &amp; automated replenishment/digest rules
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('sales_analytics')">
+              <span class="material-icons">table_view</span> Sales Chart (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('best_sellers')">
+              <span class="material-icons">emoji_events</span> Best Sellers (.xlsx)
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="runAutomationRule(null)">
+              <span class="material-icons">bolt</span> Run Sales Automations
+            </button>
+          </div>
+        </div>
+
+        <!-- Analytics Filter & Chart Controls -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:10px var(--space-lg);display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <select id="sa-period" class="form-input form-select" onchange="loadSalesAnalyticsDashboard(); loadBestSellingProducts();" style="width:auto;font-size:12px;">
+              <option value="all">All Time</option>
+              <option value="7d">Last 7 Days</option>
+              <option value="30d" selected>Last 30 Days</option>
+              <option value="90d">Last 90 Days</option>
+              <option value="mtd">Month to Date</option>
+            </select>
+            <select id="sa-granularity" class="form-input form-select" onchange="loadSalesAnalyticsDashboard()" style="width:auto;font-size:12px;">
+              <option value="daily" selected>Daily Series</option>
+              <option value="hourly">Hourly Distribution</option>
+              <option value="weekly">Weekly Rollup</option>
+              <option value="monthly">Monthly Rollup</option>
+            </select>
+            <select id="sa-category" class="form-input form-select" onchange="loadSalesAnalyticsDashboard(); loadBestSellingProducts();" style="width:auto;font-size:12px;">
+              <option value="">All Categories</option>
+            </select>
+            <select id="sa-payment" class="form-input form-select" onchange="loadSalesAnalyticsDashboard()" style="width:auto;font-size:12px;">
+              <option value="">All Payment Modes</option>
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+            </select>
+          </div>
+          <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+            <select id="sa-metric" class="form-input form-select" onchange="renderInteractiveSalesSvgChart()" style="width:auto;font-size:12px;">
+              <option value="gross_sales">Metric: Gross Sales (₹)</option>
+              <option value="gross_profit">Metric: Gross Profit (₹)</option>
+              <option value="orders_count">Metric: Orders (#)</option>
+              <option value="units_sold">Metric: Units Sold (Qty)</option>
+            </select>
+            <select id="sa-chart-type" class="form-input form-select" onchange="renderInteractiveSalesSvgChart()" style="width:auto;font-size:12px;">
+              <option value="area">Chart: Smooth Area / Line</option>
+              <option value="bar">Chart: Interactive Bar</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Analytics Summary KPIs -->
+        <div style="display:grid;grid-template-columns:repeat(5,1fr);gap:10px;padding:var(--space-md) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Filtered Gross Sales</div>
+            <div style="font-size:17px;font-weight:800;color:var(--primary);margin-top:4px;" id="sa-kpi-gross">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);" id="sa-kpi-orders">0 orders · 0 units</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Gross Profit &amp; Margin</div>
+            <div style="font-size:17px;font-weight:800;color:#0284c7;margin-top:4px;" id="sa-kpi-gp">₹0.00</div>
+            <div style="font-size:10.5px;color:#0284c7;font-weight:700;" id="sa-kpi-margin">Margin: 0.0%</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--outline);">Avg Order Value (AOV)</div>
+            <div style="font-size:17px;font-weight:800;margin-top:4px;" id="sa-kpi-aov">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);" id="sa-kpi-peak-hr">Peak Hour: —</div>
+          </div>
+          <div style="border:1px solid #bbf7d0;border-radius:10px;padding:10px;background:#f0fdf4;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:var(--primary);">Top Best Seller</div>
+            <div style="font-size:15px;font-weight:800;color:var(--primary);margin-top:4px;" id="sa-kpi-champ">—</div>
+            <div style="font-size:10.5px;color:var(--outline);" id="sa-kpi-champ-sub">0 units sold</div>
+          </div>
+          <div style="border:1px solid #fed7aa;border-radius:10px;padding:10px;background:#fff7ed;">
+            <div style="font-size:10px;font-weight:700;text-transform:uppercase;color:#c2410c;">Fast Movers Low Stock</div>
+            <div style="font-size:17px;font-weight:800;color:#c2410c;margin-top:4px;" id="sa-kpi-risk">0 SKUs</div>
+            <div style="font-size:10.5px;color:#9a3412;" id="sa-kpi-classa">0 ABC Class-A stars</div>
+          </div>
+        </div>
+
+        <!-- Interactive SVG Chart + Category & Payment Breakdown -->
+        <div style="display:grid;grid-template-columns:1.6fr 0.9fr;gap:16px;padding:0 var(--space-lg) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;position:relative;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <div style="font-size:13px;font-weight:800;">Interactive Sales &amp; Profit Trajectory</div>
+              <div id="sa-chart-tooltip" style="font-size:11px;background:#0b1c30;color:#fff;padding:4px 10px;border-radius:999px;font-weight:600;">Hover or click any point for bucket breakdown</div>
+            </div>
+            <div id="sa-chart-svg-wrap" style="width:100%;min-height:220px;overflow-x:auto;"></div>
+          </div>
+
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;">
+              <div style="font-size:12.5px;font-weight:800;margin-bottom:8px;">Category Revenue Share</div>
+              <div id="sa-category-bars" style="display:flex;flex-direction:column;gap:8px;font-size:11.5px;"></div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:12px;padding:14px;">
+              <div style="font-size:12.5px;font-weight:800;margin-bottom:8px;">Payment Mode Distribution &amp; Market Basket</div>
+              <div id="sa-payment-bars" style="display:flex;gap:8px;flex-wrap:wrap;font-size:11.5px;margin-bottom:8px;"></div>
+              <div id="sa-basket-pairs" style="display:flex;gap:6px;flex-wrap:wrap;font-size:11px;"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Best-Selling Product Analysis Leaderboard -->
+        <div style="border-top:1px solid #e2e8f0;background:#fff;padding:var(--space-md) var(--space-lg);">
+          <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;margin-bottom:10px;">
+            <div style="font-size:14px;font-weight:800;">Best-Selling Product Analysis (Velocity, ABC Pareto &amp; Stock Cover)</div>
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <input id="bs-search" class="form-input" placeholder="Search SKU or item…" oninput="loadBestSellingProducts()" style="width:190px;font-size:12px;"/>
+              <select id="bs-rank-by" class="form-input form-select" onchange="loadBestSellingProducts()" style="width:auto;font-size:12px;">
+                <option value="units_sold">Rank: Units Sold</option>
+                <option value="net_revenue">Rank: Net Revenue (₹)</option>
+                <option value="gross_profit">Rank: Gross Profit (₹)</option>
+                <option value="units_per_day">Rank: Daily Velocity</option>
+              </select>
+            </div>
+          </div>
+          <div style="overflow-x:auto;max-height:300px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th># / ABC</th>
+                  <th>Product &amp; Category</th>
+                  <th style="text-align:right;">Units Sold</th>
+                  <th style="text-align:right;">Velocity / Day</th>
+                  <th style="text-align:right;">Net Revenue (Share)</th>
+                  <th style="text-align:right;">Gross Profit (%)</th>
+                  <th style="text-align:right;">Stock / Cover</th>
+                  <th>Urgency</th>
+                </tr>
+              </thead>
+              <tbody id="best-sellers-body">
+                <tr><td colspan="8" style="text-align:center;padding:22px;color:var(--outline);">Loading best-selling products analysis…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Sales & Inventory Automation Rules + Run History -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:var(--space-lg);background:#f8fafc;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:12px;background:#fff;padding:14px;">
+            <div style="font-size:13px;font-weight:800;margin-bottom:8px;">Analytics &amp; Replenishment Automation Rules</div>
+            <div id="automation-rules-list" style="display:flex;flex-direction:column;gap:10px;"></div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:12px;background:#fff;overflow:hidden;">
+            <div style="background:#f8fafc;padding:10px 12px;font-size:12px;font-weight:800;border-bottom:1px solid #e2e8f0;">Automation Execution Audit Log</div>
+            <div style="max-height:240px;overflow-y:auto;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Run #</th>
+                    <th>Rule</th>
+                    <th>Summary</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody id="automation-logs-body">
+                  <tr><td colspan="4" style="text-align:center;padding:16px;color:var(--outline);">No automation runs executed yet.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
         </div>
       </section>
 
@@ -6225,6 +6407,272 @@
       } catch (e) {}
     }
 
+    /* ── Interactive Sales Chart, Best-Selling Products & Automation Controllers ── */
+    let currentSalesAnalyticsData = null;
+
+    async function loadSalesAnalyticsDashboard() {
+      try {
+        const params = new URLSearchParams({
+          period: document.getElementById('sa-period')?.value || '30d',
+          granularity: document.getElementById('sa-granularity')?.value || 'daily',
+        });
+        const cat = document.getElementById('sa-category')?.value || '';
+        const pm = document.getElementById('sa-payment')?.value || '';
+        if (cat) params.set('category', cat);
+        if (pm) params.set('payment_method', pm);
+
+        const res = await fetch(`/api/admin/analytics/sales-chart?${params.toString()}`);
+        const data = await res.json();
+        if (!data.success) return;
+        currentSalesAnalyticsData = data;
+
+        const catSel = document.getElementById('sa-category');
+        if (catSel && data.categories) {
+          const prev = catSel.value;
+          catSel.innerHTML = '<option value="">All Categories</option>' +
+            data.categories.map(c => `<option value="${supplierEscape(c)}">${supplierEscape(c)}</option>`).join('');
+          catSel.value = prev;
+        }
+
+        const s = data.summary || {};
+        if (document.getElementById('sa-kpi-gross')) document.getElementById('sa-kpi-gross').textContent = '₹' + Number(s.gross_sales || 0).toFixed(2);
+        if (document.getElementById('sa-kpi-orders')) document.getElementById('sa-kpi-orders').textContent = `${s.orders_count || 0} orders · ${s.units_sold || 0} units`;
+        if (document.getElementById('sa-kpi-gp')) document.getElementById('sa-kpi-gp').textContent = '₹' + Number(s.gross_profit || 0).toFixed(2);
+        if (document.getElementById('sa-kpi-margin')) document.getElementById('sa-kpi-margin').textContent = `Margin: ${Number(s.gross_margin_pct || 0).toFixed(1)}%`;
+        if (document.getElementById('sa-kpi-aov')) document.getElementById('sa-kpi-aov').textContent = '₹' + Number(s.avg_order_value || 0).toFixed(2);
+        if (document.getElementById('sa-kpi-peak-hr')) document.getElementById('sa-kpi-peak-hr').textContent = s.peak_hour ? `Peak Hour: ${s.peak_hour.label} (₹${Number(s.peak_hour.gross_sales).toFixed(0)})` : 'Peak Hour: —';
+
+        renderInteractiveSalesSvgChart();
+
+        // Category share bars
+        const catBox = document.getElementById('sa-category-bars');
+        if (catBox) {
+          const cats = data.category_breakdown || [];
+          catBox.innerHTML = cats.length ? cats.slice(0, 6).map(c => `
+            <div>
+              <div style="display:flex;justify-content:space-between;margin-bottom:2px;">
+                <strong>${supplierEscape(c.category)}</strong>
+                <span>₹${Number(c.gross_sales || 0).toFixed(0)} (${c.share_pct}%)</span>
+              </div>
+              <div style="height:6px;background:#e2e8f0;border-radius:99px;overflow:hidden;">
+                <div style="height:100%;width:${Math.min(100, c.share_pct || 0)}%;background:#006d30;"></div>
+              </div>
+            </div>
+          `).join('') : '<span style="color:var(--outline);">No category sales in selected period.</span>';
+        }
+
+        // Payment breakdown pills
+        const payBox = document.getElementById('sa-payment-bars');
+        if (payBox) {
+          const pays = data.payment_breakdown || [];
+          payBox.innerHTML = pays.map(p => `<span class="badge badge-neutral" style="font-size:11px;"><strong>${supplierEscape(p.method)}:</strong> ₹${Number(p.amount || 0).toFixed(0)} (${p.share_pct}%)</span>`).join('');
+        }
+      } catch (e) {}
+    }
+
+    function showSalesChartPointTooltip(idx) {
+      const series = (currentSalesAnalyticsData && currentSalesAnalyticsData.series) || [];
+      const b = series[idx];
+      const tip = document.getElementById('sa-chart-tooltip');
+      if (!b || !tip) return;
+      tip.innerHTML = `${supplierEscape(b.label)} · Gross ₹${Number(b.gross_sales).toFixed(2)} · Profit ₹${Number(b.gross_profit).toFixed(2)} · ${b.orders_count} orders (${b.units_sold} units)`;
+    }
+
+    function renderInteractiveSalesSvgChart() {
+      const wrap = document.getElementById('sa-chart-svg-wrap');
+      if (!wrap) return;
+      const series = (currentSalesAnalyticsData && currentSalesAnalyticsData.series) || [];
+      if (!series.length) {
+        wrap.innerHTML = '<div style="text-align:center;padding:56px 0;color:var(--outline);font-size:12px;">No completed sales buckets in this filter window yet.</div>';
+        return;
+      }
+      const metric = document.getElementById('sa-metric')?.value || 'gross_sales';
+      const chartType = document.getElementById('sa-chart-type')?.value || 'area';
+      const vals = series.map(b => Number(b[metric] || 0));
+      const maxVal = Math.max(...vals, 1);
+
+      const W = Math.max(560, series.length * 46);
+      const H = 220;
+      const padL = 50, padR = 18, padT = 18, padB = 34;
+      const plotW = W - padL - padR;
+      const plotH = H - padT - padB;
+
+      // Grid lines (4 steps)
+      let gridSvg = '';
+      for (let step = 0; step <= 4; step++) {
+        const y = padT + (plotH * step) / 4;
+        const labelVal = maxVal * (1 - step / 4);
+        const fmt = (metric === 'orders_count' || metric === 'units_sold') ? Math.round(labelVal) : '₹' + Math.round(labelVal);
+        gridSvg += `<line x1="${padL}" y1="${y.toFixed(1)}" x2="${W - padR}" y2="${y.toFixed(1)}" stroke="#e2e8f0" stroke-dasharray="3,3"/>`;
+        gridSvg += `<text x="${padL - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" font-size="10" fill="#64748b">${fmt}</text>`;
+      }
+
+      let bodySvg = '';
+      const stepX = series.length > 1 ? plotW / (series.length - 1) : plotW / 2;
+
+      if (chartType === 'bar') {
+        const barSlot = plotW / series.length;
+        const barW = Math.max(10, Math.min(34, barSlot * 0.62));
+        series.forEach((b, i) => {
+          const val = Number(b[metric] || 0);
+          const bh = Math.max(2, (val / maxVal) * plotH);
+          const x = padL + i * barSlot + (barSlot - barW) / 2;
+          const y = padT + plotH - bh;
+          bodySvg += `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="4" fill="#006d30" style="cursor:pointer;" onmouseenter="showSalesChartPointTooltip(${i})" onclick="showSalesChartPointTooltip(${i})"/>`;
+          if (series.length <= 18 || i % Math.ceil(series.length / 12) === 0) {
+            bodySvg += `<text x="${(x + barW / 2).toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="9.5" fill="#475569">${supplierEscape(String(b.bucket).slice(-5))}</text>`;
+          }
+        });
+      } else {
+        const pts = series.map((b, i) => {
+          const x = series.length > 1 ? padL + i * stepX : padL + plotW / 2;
+          const y = padT + plotH - (Number(b[metric] || 0) / maxVal) * plotH;
+          return [x, y];
+        });
+        const linePath = pts.map((p, idx) => `${idx === 0 ? 'M' : 'L'}${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+        const areaPath = `${linePath} L${pts[pts.length - 1][0].toFixed(1)},${(padT + plotH).toFixed(1)} L${pts[0][0].toFixed(1)},${(padT + plotH).toFixed(1)} Z`;
+        bodySvg += `<defs><linearGradient id="saAreaGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stop-color="#006d30" stop-opacity="0.30"/><stop offset="100%" stop-color="#006d30" stop-opacity="0.02"/></linearGradient></defs>`;
+        bodySvg += `<path d="${areaPath}" fill="url(#saAreaGrad)"/>`;
+        bodySvg += `<path d="${linePath}" fill="none" stroke="#006d30" stroke-width="2.5" stroke-linejoin="round"/>`;
+        pts.forEach((p, i) => {
+          bodySvg += `<circle cx="${p[0].toFixed(1)}" cy="${p[1].toFixed(1)}" r="4.5" fill="#fff" stroke="#006d30" stroke-width="2.2" style="cursor:pointer;" onmouseenter="showSalesChartPointTooltip(${i})" onclick="showSalesChartPointTooltip(${i})"/>`;
+          if (series.length <= 18 || i % Math.ceil(series.length / 12) === 0) {
+            bodySvg += `<text x="${p[0].toFixed(1)}" y="${H - 12}" text-anchor="middle" font-size="9.5" fill="#475569">${supplierEscape(String(series[i].bucket).slice(-5))}</text>`;
+          }
+        });
+      }
+
+      wrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;min-width:520px;height:220px;display:block;">${gridSvg}${bodySvg}</svg>`;
+      showSalesChartPointTooltip(series.length - 1);
+    }
+
+    async function loadBestSellingProducts() {
+      try {
+        const params = new URLSearchParams({
+          period: document.getElementById('sa-period')?.value || '30d',
+          rank_by: document.getElementById('bs-rank-by')?.value || 'units_sold',
+          limit: '30',
+        });
+        const cat = document.getElementById('sa-category')?.value || '';
+        const q = (document.getElementById('bs-search')?.value || '').trim();
+        if (cat) params.set('category', cat);
+        if (q) params.set('search', q);
+
+        const res = await fetch(`/api/admin/analytics/best-sellers?${params.toString()}`);
+        const data = await res.json();
+        if (!data.success) return;
+        const s = data.summary || {};
+        if (document.getElementById('sa-kpi-champ')) {
+          document.getElementById('sa-kpi-champ').textContent = s.champion_sku ? s.champion_sku.display_name : 'No sales yet';
+        }
+        if (document.getElementById('sa-kpi-champ-sub')) {
+          document.getElementById('sa-kpi-champ-sub').textContent = s.champion_sku ? `${s.champion_sku.units_sold} units · ₹${Number(s.champion_sku.net_revenue).toFixed(2)}` : '0 units sold';
+        }
+        if (document.getElementById('sa-kpi-risk')) document.getElementById('sa-kpi-risk').textContent = `${s.fast_movers_at_risk || 0} SKUs`;
+        if (document.getElementById('sa-kpi-classa')) document.getElementById('sa-kpi-classa').textContent = `${s.class_a_count || 0} ABC Class-A stars`;
+
+        const pairsBox = document.getElementById('sa-basket-pairs');
+        if (pairsBox) {
+          const pairs = data.frequently_bought_together || [];
+          pairsBox.innerHTML = pairs.length
+            ? ('<span style="font-weight:700;color:var(--outline);width:100%;">Frequently Bought Together:</span>' + pairs.slice(0, 4).map(pr => `<span class="badge badge-neutral">${supplierEscape(pr.label)} (${pr.co_occurrence_count}×)</span>`).join(''))
+            : '<span style="color:var(--outline);">No multi-item basket pairs in window yet.</span>';
+        }
+
+        const tbody = document.getElementById('best-sellers-body');
+        const rows = data.products || [];
+        if (tbody) {
+          tbody.innerHTML = rows.length ? rows.map(p => {
+            const abcBg = p.abc_class === 'A' ? '#dcfce7;color:#15803d' : (p.abc_class === 'B' ? '#e0f2fe;color:#0284c7' : '#f1f5f9;color:#475569');
+            const urgCls = p.reorder_urgency === 'CRITICAL_FAST_MOVER' ? 'badge-error' : (p.reorder_urgency === 'FAST_MOVER' ? 'badge-success' : (p.reorder_urgency === 'STEADY' ? 'badge-neutral' : 'badge-warning'));
+            return `<tr>
+              <td><strong>#${p.rank}</strong> <span class="badge" style="background:${abcBg};font-weight:800;font-size:10px;">Class ${p.abc_class}</span></td>
+              <td><strong>${supplierEscape(p.display_name)}</strong><br><span style="font-size:10.5px;color:var(--outline);">${supplierEscape(p.sku)} · ${supplierEscape(p.category)}</span></td>
+              <td style="text-align:right;font-weight:800;">${p.units_sold}<br><span style="font-size:10px;color:var(--outline);font-weight:400;">${p.orders_count} orders</span></td>
+              <td style="text-align:right;font-weight:700;">${Number(p.units_per_day || 0).toFixed(2)}/d</td>
+              <td style="text-align:right;"><strong>₹${Number(p.net_revenue || 0).toFixed(2)}</strong><br><span style="font-size:10px;color:#006d30;">${p.revenue_share_pct}% share</span></td>
+              <td style="text-align:right;">₹${Number(p.gross_profit || 0).toFixed(2)}<br><span style="font-size:10px;color:#0284c7;">${p.margin_pct}%</span></td>
+              <td style="text-align:right;">${p.current_stock} u<br><span style="font-size:10px;color:var(--outline);">${p.days_of_stock_left >= 900 ? '∞' : p.days_of_stock_left + 'd cover'}</span></td>
+              <td><span class="badge ${urgCls}" style="font-size:10px;">${supplierEscape(p.reorder_urgency)}</span></td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="8" style="text-align:center;padding:22px;color:var(--outline);">No products match filter.</td></tr>';
+        }
+      } catch (e) {}
+    }
+
+    async function loadAutomationRulesAndLogs() {
+      try {
+        const [rRes, lRes] = await Promise.all([
+          fetch('/api/admin/automation/rules'),
+          fetch('/api/admin/automation/logs?limit=25'),
+        ]);
+        const rData = await rRes.json();
+        const lData = await lRes.json();
+
+        const listEl = document.getElementById('automation-rules-list');
+        if (listEl && rData.success) {
+          listEl.innerHTML = (rData.rules || []).map(rule => `
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;">
+                <strong style="font-size:12.5px;">${supplierEscape(rule.name)}</strong>
+                <label style="font-size:11px;display:flex;align-items:center;gap:4px;cursor:pointer;">
+                  <input type="checkbox" id="aut-en-${rule.rule_code}" ${rule.is_enabled ? 'checked' : ''} onchange="saveAutomationRuleCard('${rule.rule_code}')"/> Enabled
+                </label>
+              </div>
+              <div style="font-size:11px;color:var(--outline);margin:3px 0 7px;">${supplierEscape(rule.description)}</div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+                <input id="aut-em-${rule.rule_code}" value="${supplierEscape(rule.recipient_email)}" class="form-input" style="flex:1;min-width:150px;font-size:11px;padding:4px 8px;"/>
+                <button class="select-btn" onclick="saveAutomationRuleCard('${rule.rule_code}')">Save</button>
+                <button class="select-btn" onclick="runAutomationRule('${rule.rule_code}')" style="background:#dcfce7;color:#15803d;">Run Now</button>
+              </div>
+            </div>
+          `).join('');
+        }
+
+        const tbody = document.getElementById('automation-logs-body');
+        if (tbody && lData.success) {
+          const logs = lData.logs || [];
+          tbody.innerHTML = logs.length ? logs.map(l => `<tr>
+            <td style="font-family:monospace;font-size:10.5px;font-weight:700;">${supplierEscape(l.run_number)}</td>
+            <td style="font-size:11px;">${supplierEscape(l.rule_code)}</td>
+            <td style="font-size:11px;white-space:normal;">${supplierEscape(l.summary)}</td>
+            <td><span class="badge ${l.status === 'success' ? 'badge-success' : 'badge-warning'}">${String(l.status || '').toUpperCase()}</span></td>
+          </tr>`).join('') : '<tr><td colspan="4" style="text-align:center;padding:16px;color:var(--outline);">No automation runs executed yet.</td></tr>';
+        }
+      } catch (e) {}
+    }
+
+    async function saveAutomationRuleCard(ruleCode) {
+      const payload = {
+        rule_code: ruleCode,
+        is_enabled: !!document.getElementById(`aut-en-${ruleCode}`)?.checked,
+        recipient_email: document.getElementById(`aut-em-${ruleCode}`)?.value.trim(),
+      };
+      try {
+        const res = await fetch('/api/admin/automation/rules', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload),
+        });
+        const data = await res.json();
+        showToast(data.message || 'Rule updated', data.success ? 'success' : 'error');
+        if (data.success) loadAdvanceAuditLogs();
+      } catch (e) {}
+    }
+
+    async function runAutomationRule(ruleCode) {
+      try {
+        const res = await fetch('/api/admin/automation/run', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(ruleCode ? { rule_code: ruleCode } : {}),
+        });
+        const data = await res.json();
+        showToast(data.message || 'Automation executed', data.success ? 'success' : 'error');
+        await Promise.all([loadAutomationRulesAndLogs(), loadEmailLogs(), loadPurchaseOrders(), loadAdvanceAuditLogs()]);
+      } catch (e) {}
+    }
+
     /* ── Init ── */
     loadItems().then(() => populateBarcodeLabelProductSelect());
     loadDashboard();
@@ -6250,6 +6698,9 @@
     loadExpiryNotificationLogs();
     loadStoreLocations().then(() => loadStockTransfers());
     loadAdvanceAuditLogs();
+    loadSalesAnalyticsDashboard();
+    loadBestSellingProducts();
+    loadAutomationRulesAndLogs();
   </script>
 
   <style>

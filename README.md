@@ -180,6 +180,11 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 ### 26. 🛡️ Advance Audit Interface & Ledger Forensics
 - **Unified Forensic Stream (`AuditLog`, `AUD-...`)**: Records structured events across Purchasing, Transfers, Expiry Alerts, Inventory, and Security (`/api/admin/audit/logs`) alongside real-time cross-ledger reconciliation metrics and downloadable Excel Audit Trail workbooks (`?report_type=audit_trail`).
 
+### 27. 📉 Analytics & Automation: Interactive Sales Chart & Best-Selling Products
+- **Interactive SVG Sales Chart (`GET /api/admin/analytics/sales-chart`)**: Client-side interactive Area/Line and Bar chart engine supporting **Hourly**, **Daily**, **Weekly**, and **Monthly** granularities filtered by window (`7d`, `30d`, `90d`, `mtd`, `all`), Category, and Payment Method with hover bucket tooltips, Peak Hour telemetry, and `.xlsx` export (`?report_type=sales_analytics`).
+- **Best-Selling Product Analysis (`GET /api/admin/analytics/best-sellers`)**: Ranks SKUs by Units Sold, Revenue, Gross Profit, or Daily Velocity (`units/day`), assigns **ABC Pareto Classes (`A`/`B`/`C`)**, computes Days-of-Stock Cover & `CRITICAL_FAST_MOVER` alerts, discovers **Frequently Bought Together** market-basket pairs, and exports `.xlsx` workbooks (`?report_type=best_sellers`).
+- **Sales & Inventory Automation Engine (`AutomationRule`, `AutomationRunLog`, `/api/admin/automation/rules`, `/run`, `/logs`)**: Persistent configurable rules for **Daily Sales & Best-Sellers Executive Digest**, **Fast-Mover Replenishment Auto-PO / Alerting**, and **Slow-Mover Clearance Watch** with outbox/SMTP dispatch and forensic audit logs.
+
 ---
 
 ## 📁 Project Structure
@@ -193,7 +198,7 @@ Grossary-Management-python-main/
 ├── run_tests.py            # Zero-dependency universal test runner
 ├── standalone_flask_shim.py# Standard-library Flask API emulator for inspection environments
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 31-test automated test suite
+├── test_system.py          # Comprehensive 32-test automated test suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── .secret_key         # Cryptographically generated session secret key (auto-generated)
@@ -262,7 +267,7 @@ python run_tests.py
 python -m unittest test_system.py
 ```
 
-### Test Coverage (31 Comprehensive Tests)
+### Test Coverage (32 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -294,6 +299,7 @@ python -m unittest test_system.py
 29. `test_29_excel_export_upi_gateway_and_invoice_email`: Verifies native multi-sheet OOXML `.xlsx` report generation (`pnl`, `product_profit`, `financial_report`, `expenses`, `refunds`, `gst`, `inventory`, `full_financial_pack`), UPI gateway configuration/masking, NPCI `upi://pay` intent creation, HMAC-SHA256 & webhook verification, replay-safe checkout linkage, refund status sync, automated checkout invoice emails, MIME `.eml` attachments, and RBAC protections.
 30. `test_30_barcode_labels_scanner_testing_and_supplier_payments`: Verifies EAN-13 & Code-128B vector SVG generation, printable A4/thermal barcode label sheets, physical HID keystroke-burst scanner diagnostics with checksum validation, and Supplier Payment Tracking (partial/full PO settlements, pending cheque clearance, overpayment rejection, vendor balances, and Excel payables export).
 31. `test_31_purchase_returns_expiry_alerts_transfers_and_audit`: Verifies vendor Purchase Returns with stock/FEFO deduction & AP credit notes, Automated Expiry Notification rules & MIME `.eml` digest dispatches, Inter-Store Stock Transfers (dispatch/in-transit/receive/cancel & branch balances), Advance Audit Interface reconciliation & filtering, and Excel exports across all new modules.
+32. `test_32_sales_chart_analytics_bestsellers_and_automation`: Verifies Interactive Sales Chart time-series across hourly/daily/weekly/monthly granularities, category & payment splits, Best-Selling Product velocity/ABC Pareto/stock-cover/market-basket pairs, configurable Analytics Automation execution (MIME `.eml` sales digest & fast-mover replenishment auto-PO creation), automation logs, RBAC guards, and Excel exports (`sales_analytics`, `best_sellers`).
 
 ---
 

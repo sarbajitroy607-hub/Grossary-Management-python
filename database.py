@@ -1269,6 +1269,71 @@ class AuditLog(Base):
         }
 
 
+class AutomationRule(Base):
+    """Persistent rule configurations for Analytics & Sales/Inventory Automations."""
+    __tablename__ = "automation_rules"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    rule_code = Column(String(48), unique=True, nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    description = Column(String(255), nullable=True)
+    is_enabled = Column(Integer, nullable=False, default=1)
+    recipient_email = Column(String(150), nullable=False, default="ops-analytics@grocerypro.in")
+    threshold_days = Column(Integer, nullable=False, default=5)
+    auto_create_po = Column(Integer, nullable=False, default=0)
+    last_run_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "rule_code": self.rule_code,
+            "name": self.name,
+            "description": self.description or "",
+            "is_enabled": bool(self.is_enabled),
+            "recipient_email": self.recipient_email or "ops-analytics@grocerypro.in",
+            "threshold_days": int(self.threshold_days or 5),
+            "auto_create_po": bool(self.auto_create_po),
+            "last_run_at": self.last_run_at.strftime("%Y-%m-%d %H:%M:%S") if self.last_run_at else "",
+        }
+
+
+class AutomationRunLog(Base):
+    """Execution audit ledger for analytics & replenishment automations."""
+    __tablename__ = "automation_run_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    run_number = Column(String(48), unique=True, nullable=False, index=True)
+    rule_code = Column(String(48), nullable=False, index=True)
+    status = Column(String(24), nullable=False, default="success")  # success | skipped | failed
+    items_processed = Column(Integer, nullable=False, default=0)
+    actions_taken = Column(Integer, nullable=False, default=0)
+    summary = Column(String(255), nullable=False)
+    details_json = Column(Text, nullable=True)
+    triggered_by = Column(String(40), nullable=False, default="manual")
+    actor = Column(String(100), nullable=False, default="Admin")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        try:
+            d = json.loads(self.details_json) if self.details_json else {}
+        except Exception:
+            d = {}
+        return {
+            "id": self.id,
+            "run_number": self.run_number,
+            "rule_code": self.rule_code,
+            "status": self.status,
+            "items_processed": int(self.items_processed or 0),
+            "actions_taken": int(self.actions_taken or 0),
+            "summary": self.summary,
+            "details": d,
+            "triggered_by": self.triggered_by or "manual",
+            "actor": self.actor or "Admin",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -1507,6 +1572,18 @@ def _migration_011_returns_expiry_transfer_audit(conn):
             pass
 
 
+def _migration_012_analytics_and_automation(conn):
+    """Add indexes for Analytics Automation rules and execution logs."""
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS ix_automation_rules_code ON automation_rules(rule_code);",
+        "CREATE INDEX IF NOT EXISTS ix_automation_runs_rule ON automation_run_logs(rule_code);",
+    ]:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+
+
 AVAILABLE_MIGRATIONS = [
     (1, "001_core_schema", _migration_001_core_schema),
     (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
@@ -1519,6 +1596,7 @@ AVAILABLE_MIGRATIONS = [
     (9, "009_gateway_email_export", _migration_009_gateway_email_export),
     (10, "010_supplier_payments_and_barcodes", _migration_010_supplier_payments_and_barcodes),
     (11, "011_returns_expiry_transfer_audit", _migration_011_returns_expiry_transfer_audit),
+    (12, "012_analytics_and_automation", _migration_012_analytics_and_automation),
 ]
 
 
@@ -1648,6 +1726,7 @@ def init_db():
             db.add(StoreLocation(code="WH-HUB", name="Central Cold-Chain Warehouse", location_type="warehouse", address="Peenya Logistics Park", manager_name="Warehouse Ops", is_primary=0, is_active=1))
         if db.query(ExpiryNotificationRule).count() == 0:
             db.add(ExpiryNotificationRule())
+        _ensure_automation_rules(db)
 
         # Check sales table
         sales_count = db.query(Sale).count()
@@ -6747,6 +6826,73 @@ def generate_excel_report_bytes(
             ],
         })
         filename = f"GroceryPro_Advance_Audit_Trail_{today_tag}.xlsx"
+    elif r_type == "sales_analytics":
+        sa = get_sales_analytics_dashboard(
+            period=period, start_date=start_date, end_date=end_date, granularity=granularity, category=category
+        )
+        sheets.append({
+            "title": "Sales Time Series",
+            "headers": ["Bucket", "Label", "Orders", "Units Sold", "Gross Sales", "Net Revenue", "COGS", "Gross Profit", "Avg Order Value", "Cumulative Sales"],
+            "rows": [
+                [
+                    b.get("bucket", ""),
+                    b.get("label", ""),
+                    b.get("orders_count", 0),
+                    b.get("units_sold", 0),
+                    b.get("gross_sales", 0.0),
+                    b.get("net_revenue", 0.0),
+                    b.get("cogs", 0.0),
+                    b.get("gross_profit", 0.0),
+                    b.get("avg_order_value", 0.0),
+                    b.get("cumulative_sales", 0.0),
+                ]
+                for b in sa.get("series", [])
+            ],
+            "currency_cols": [4, 5, 6, 7, 8, 9],
+        })
+        sheets.append({
+            "title": "Category Breakdown",
+            "headers": ["Category", "Units", "Gross Sales", "Net Revenue", "Gross Profit", "Share %"],
+            "rows": [
+                [c.get("category", ""), c.get("units_sold", 0), c.get("gross_sales", 0.0), c.get("net_revenue", 0.0), c.get("gross_profit", 0.0), c.get("share_pct", 0.0)]
+                for c in sa.get("category_breakdown", [])
+            ],
+            "currency_cols": [2, 3, 4],
+            "percent_cols": [5],
+        })
+        filename = f"GroceryPro_Sales_Analytics_{today_tag}.xlsx"
+    elif r_type == "best_sellers":
+        bs = get_best_selling_products_analysis(
+            period=period, start_date=start_date, end_date=end_date, category=category, limit=200
+        )
+        sheets.append({
+            "title": "Best-Selling Products",
+            "headers": ["Rank", "ABC", "SKU", "Product", "Category", "Units Sold", "Orders", "Velocity /Day", "Gross Sales", "Net Revenue", "Gross Profit", "Margin %", "Rev Share %", "Stock", "Days Cover", "Urgency"],
+            "rows": [
+                [
+                    p.get("rank", 0),
+                    p.get("abc_class", ""),
+                    p.get("sku", ""),
+                    p.get("display_name", ""),
+                    p.get("category", ""),
+                    p.get("units_sold", 0),
+                    p.get("orders_count", 0),
+                    p.get("units_per_day", 0.0),
+                    p.get("gross_sales", 0.0),
+                    p.get("net_revenue", 0.0),
+                    p.get("gross_profit", 0.0),
+                    p.get("margin_pct", 0.0),
+                    p.get("revenue_share_pct", 0.0),
+                    p.get("current_stock", 0),
+                    p.get("days_of_stock_left", 0.0),
+                    p.get("reorder_urgency", ""),
+                ]
+                for p in bs.get("products", [])
+            ],
+            "currency_cols": [8, 9, 10],
+            "percent_cols": [11, 12],
+        })
+        filename = f"GroceryPro_Best_Selling_Products_{today_tag}.xlsx"
     elif r_type == "full_financial_pack":
         sheets.extend(_build_pnl_sheets()[:2])
         sheets.append(_build_product_profit_sheet())
@@ -8180,6 +8326,767 @@ def get_stock_transfers(status=None, store_id=None, search=None, limit=100):
                 "active_transfer_value_paise": to_paise(tot_val),
             },
         }
+
+
+# ── Interactive Sales Analytics, Best Sellers & Automation Engine ────
+DEFAULT_AUTOMATION_RULES = (
+    {
+        "rule_code": "daily_sales_digest",
+        "name": "Daily Sales & Best-Sellers Executive Digest",
+        "description": "Compiles interactive revenue, margin, payment mix & top 5 best sellers into an email digest.",
+        "is_enabled": 1,
+        "recipient_email": "ops-analytics@grocerypro.in",
+        "threshold_days": 1,
+        "auto_create_po": 0,
+    },
+    {
+        "rule_code": "fast_mover_restock",
+        "name": "Fast-Mover Best-Seller Replenishment Automation",
+        "description": "Detects high-velocity SKUs running low on days-of-cover and dispatches alerts or auto-drafts a PO.",
+        "is_enabled": 1,
+        "recipient_email": "purchasing@grocerypro.in",
+        "threshold_days": 5,
+        "auto_create_po": 0,
+    },
+    {
+        "rule_code": "slow_mover_watch",
+        "name": "Slow-Mover & Dead Stock Clearance Watch",
+        "description": "Identifies low-velocity or stagnant SKUs holding capital for promotional markdowns.",
+        "is_enabled": 1,
+        "recipient_email": "merchandising@grocerypro.in",
+        "threshold_days": 30,
+        "auto_create_po": 0,
+    },
+)
+
+
+def _ensure_automation_rules(db):
+    existing = {r.rule_code for r in db.query(AutomationRule).all()}
+    added = False
+    for spec in DEFAULT_AUTOMATION_RULES:
+        if spec["rule_code"] not in existing:
+            db.add(AutomationRule(**spec))
+            added = True
+    if added:
+        db.flush()
+
+
+def get_sales_analytics_dashboard(
+    period=None,
+    start_date=None,
+    end_date=None,
+    granularity="daily",
+    category=None,
+    payment_method=None,
+):
+    """
+    Build rich interactive chart time-series (hourly/daily/weekly/monthly), payment mode share,
+    category breakdown, and peak-hour insights backed strictly by Decimal & integer paise math.
+    """
+    g = str(granularity or "daily").strip().lower()
+    if g not in ("hourly", "daily", "weekly", "monthly"):
+        g = "daily"
+
+    s_date, e_date, period_label = _resolve_pnl_date_range(start_date, end_date, period)
+    cat_filter = str(category or "").strip()
+    pm_filter = str(payment_method or "").strip()
+
+    def _pct(num, den):
+        if den <= Decimal("0.00"):
+            return 0.0
+        return round(float((num / den) * Decimal(100)), 2)
+
+    with get_db() as db:
+        prods = db.query(Product).all()
+        prod_map = {p.name: p for p in prods}
+        categories = sorted({(p.category or "General") for p in prods if p.is_active == 1})
+
+        q = db.query(Sale)
+        if s_date:
+            q = q.filter(Sale.sold_at >= f"{s_date} 00:00:00")
+        if e_date:
+            q = q.filter(Sale.sold_at <= f"{e_date} 23:59:59")
+        sales = q.order_by(Sale.sold_at.asc()).all()
+
+        buckets = {}
+        cat_map = {}
+        pay_map = {"Cash": Decimal("0.00"), "UPI": Decimal("0.00"), "Card": Decimal("0.00")}
+        hour_map = {h: {"hour": h, "label": f"{h:02d}:00", "gross_sales": Decimal("0.00"), "orders": set(), "units": 0} for h in range(24)}
+        tot_gross = Decimal("0.00")
+        tot_net = Decimal("0.00")
+        tot_cogs = Decimal("0.00")
+        tot_units = 0
+        orders_set = set()
+
+        for s in sales:
+            prod_obj = prod_map.get(s.item_name)
+            item_cat = (prod_obj.category if prod_obj and prod_obj.category else "General")
+            if cat_filter and item_cat.lower() != cat_filter.lower():
+                continue
+            pm = (s.payment_method or "Cash").strip()
+            if pm_filter and pm.lower() != pm_filter.lower():
+                continue
+
+            fin = _extract_sale_financials(s, prod_obj)
+            if fin["qty"] <= 0:
+                continue
+
+            ts = str(s.sold_at or date.today().strftime("%Y-%m-%d 12:00:00"))
+            d_part = ts[:10]
+            try:
+                hr = int(ts[11:13]) if len(ts) >= 13 else 12
+                if not (0 <= hr <= 23):
+                    hr = 12
+            except ValueError:
+                hr = 12
+
+            if g == "hourly":
+                b_key = f"{hr:02d}:00"
+                b_label = f"{hr:02d}:00–{hr:02d}:59"
+            elif g == "daily":
+                b_key = d_part
+                b_label = d_part
+            else:
+                b_key, b_label, _, _ = _period_bucket_for_date(d_part, g)
+
+            if b_key not in buckets:
+                buckets[b_key] = {
+                    "bucket": b_key,
+                    "label": b_label,
+                    "gross_sales": Decimal("0.00"),
+                    "net_revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "units_sold": 0,
+                    "orders_set": set(),
+                    "payments": {"Cash": Decimal("0.00"), "UPI": Decimal("0.00"), "Card": Decimal("0.00")},
+                }
+            b = buckets[b_key]
+            order_ref = s.invoice_number or f"{s.session_id}:{s.sold_at}"
+            b["orders_set"].add(order_ref)
+            b["units_sold"] += fin["qty"]
+            b["gross_sales"] += fin["gross"]
+            b["net_revenue"] += fin["net_rev"]
+            b["cogs"] += fin["cogs"]
+            b["payments"][pm] = b["payments"].get(pm, Decimal("0.00")) + fin["gross"]
+
+            if item_cat not in cat_map:
+                cat_map[item_cat] = {"category": item_cat, "units_sold": 0, "gross_sales": Decimal("0.00"), "net_revenue": Decimal("0.00"), "cogs": Decimal("0.00")}
+            cat_map[item_cat]["units_sold"] += fin["qty"]
+            cat_map[item_cat]["gross_sales"] += fin["gross"]
+            cat_map[item_cat]["net_revenue"] += fin["net_rev"]
+            cat_map[item_cat]["cogs"] += fin["cogs"]
+
+            pay_map[pm] = pay_map.get(pm, Decimal("0.00")) + fin["gross"]
+            hour_map[hr]["gross_sales"] += fin["gross"]
+            hour_map[hr]["orders"].add(order_ref)
+            hour_map[hr]["units"] += fin["qty"]
+
+            orders_set.add(order_ref)
+            tot_units += fin["qty"]
+            tot_gross += fin["gross"]
+            tot_net += fin["net_rev"]
+            tot_cogs += fin["cogs"]
+
+        series = []
+        running_gross = Decimal("0.00")
+        for key in sorted(buckets.keys()):
+            b = buckets[key]
+            gp = b["net_revenue"] - b["cogs"]
+            running_gross += b["gross_sales"]
+            ord_cnt = len(b["orders_set"])
+            aov = (b["gross_sales"] / Decimal(ord_cnt)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if ord_cnt > 0 else Decimal("0.00")
+            series.append({
+                "bucket": b["bucket"],
+                "label": b["label"],
+                "orders_count": ord_cnt,
+                "units_sold": b["units_sold"],
+                "gross_sales": float(b["gross_sales"]),
+                "gross_sales_paise": to_paise(b["gross_sales"]),
+                "net_revenue": float(b["net_revenue"]),
+                "net_revenue_paise": to_paise(b["net_revenue"]),
+                "cogs": float(b["cogs"]),
+                "gross_profit": float(gp),
+                "gross_profit_paise": to_paise(gp),
+                "margin_pct": _pct(gp, b["net_revenue"]),
+                "avg_order_value": float(aov),
+                "cumulative_sales": float(running_gross),
+                "payment_breakdown": {k: float(v) for k, v in b["payments"].items()},
+            })
+
+        tot_gp = tot_net - tot_cogs
+        tot_orders = len(orders_set)
+        tot_aov = (tot_gross / Decimal(tot_orders)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if tot_orders > 0 else Decimal("0.00")
+
+        cat_out = []
+        for c in cat_map.values():
+            cgp = c["net_revenue"] - c["cogs"]
+            cat_out.append({
+                "category": c["category"],
+                "units_sold": c["units_sold"],
+                "gross_sales": float(c["gross_sales"]),
+                "gross_sales_paise": to_paise(c["gross_sales"]),
+                "net_revenue": float(c["net_revenue"]),
+                "gross_profit": float(cgp),
+                "margin_pct": _pct(cgp, c["net_revenue"]),
+                "share_pct": _pct(c["gross_sales"], tot_gross),
+            })
+        cat_out.sort(key=lambda x: x["gross_sales"], reverse=True)
+
+        pay_out = [
+            {"method": pm_k, "amount": float(pm_v), "amount_paise": to_paise(pm_v), "share_pct": _pct(pm_v, tot_gross)}
+            for pm_k, pm_v in pay_map.items()
+        ]
+        pay_out.sort(key=lambda x: x["amount"], reverse=True)
+
+        hourly_series = [
+            {
+                "hour": h["hour"],
+                "label": h["label"],
+                "gross_sales": float(h["gross_sales"]),
+                "orders_count": len(h["orders"]),
+                "units_sold": h["units"],
+            }
+            for h in hour_map.values()
+        ]
+        peak_hour = max(hourly_series, key=lambda x: x["gross_sales"], default=None)
+        if peak_hour and peak_hour["gross_sales"] <= 0:
+            peak_hour = None
+        peak_bucket = max(series, key=lambda x: x["gross_sales"], default=None)
+
+        return {
+            "success": True,
+            "granularity": g,
+            "period": {
+                "label": period_label,
+                "start_date": s_date or "All time",
+                "end_date": e_date or "Present",
+                "preset": period or "all",
+            },
+            "summary": {
+                "gross_sales": float(tot_gross),
+                "gross_sales_paise": to_paise(tot_gross),
+                "net_revenue": float(tot_net),
+                "net_revenue_paise": to_paise(tot_net),
+                "cogs": float(tot_cogs),
+                "gross_profit": float(tot_gp),
+                "gross_profit_paise": to_paise(tot_gp),
+                "gross_margin_pct": _pct(tot_gp, tot_net),
+                "orders_count": tot_orders,
+                "units_sold": tot_units,
+                "avg_order_value": float(tot_aov),
+                "avg_order_value_paise": to_paise(tot_aov),
+                "peak_bucket": peak_bucket,
+                "peak_hour": peak_hour,
+            },
+            "series": series,
+            "category_breakdown": cat_out,
+            "payment_breakdown": pay_out,
+            "hourly_heatmap": hourly_series,
+            "categories": categories,
+        }
+
+
+def get_best_selling_products_analysis(
+    period=None,
+    start_date=None,
+    end_date=None,
+    category=None,
+    rank_by="units_sold",
+    search=None,
+    limit=25,
+):
+    """
+    Generate detailed Best-Selling Product leaderboard with:
+    - Daily sales velocity (units/day) & Days-of-Stock Cover
+    - ABC Pareto revenue segmentation (Class A: top 70%, Class B: next 20%, Class C: tail)
+    - Reorder Urgency flags (CRITICAL_FAST_MOVER / FAST_MOVER / STEADY / SLOW_MOVER)
+    - Market-Basket Frequently Bought Together item pairs across invoices
+    """
+    s_date, e_date, period_label = _resolve_pnl_date_range(start_date, end_date, period)
+    cat_filter = str(category or "").strip()
+    search_q = str(search or "").strip().lower()
+    max_n = min(max(int(limit or 25), 1), 2000)
+
+    def _pct(num, den):
+        if den <= Decimal("0.00"):
+            return 0.0
+        return round(float((num / den) * Decimal(100)), 2)
+
+    with get_db() as db:
+        all_prods = db.query(Product).filter(Product.is_active == 1).all()
+        prod_map = {p.name: p for p in all_prods}
+
+        q = db.query(Sale)
+        if s_date:
+            q = q.filter(Sale.sold_at >= f"{s_date} 00:00:00")
+        if e_date:
+            q = q.filter(Sale.sold_at <= f"{e_date} 23:59:59")
+        sales = q.all()
+
+        # Compute effective observation span in days for accurate velocity
+        if s_date and e_date:
+            try:
+                span_days = max(1, (datetime.strptime(e_date, "%Y-%m-%d").date() - datetime.strptime(s_date, "%Y-%m-%d").date()).days + 1)
+            except ValueError:
+                span_days = 1
+        elif sales:
+            dates_seen = {str(s.sold_at or "")[:10] for s in sales if s.sold_at}
+            span_days = max(1, len(dates_seen))
+        else:
+            span_days = 1
+
+        sku_stats = {}
+        order_baskets = {}
+
+        for p in all_prods:
+            sku_stats[p.name] = {
+                "item_name": p.name,
+                "display_name": p.name.capitalize(),
+                "sku": p.sku or f"GP-{p.id:05d}",
+                "barcode": p.barcode or "",
+                "category": p.category or "General",
+                "current_price": to_decimal(p.price),
+                "current_cost": to_decimal(p.purchase_cost),
+                "current_stock": int(p.stock or 0),
+                "min_stock": int(p.min_stock or 3),
+                "units_sold": 0,
+                "orders_set": set(),
+                "gross_sales": Decimal("0.00"),
+                "net_revenue": Decimal("0.00"),
+                "cogs": Decimal("0.00"),
+            }
+
+        for s in sales:
+            prod_obj = prod_map.get(s.item_name)
+            fin = _extract_sale_financials(s, prod_obj)
+            if fin["qty"] <= 0:
+                continue
+            if s.item_name not in sku_stats:
+                sku_stats[s.item_name] = {
+                    "item_name": s.item_name,
+                    "display_name": s.item_name.capitalize(),
+                    "sku": prod_obj.sku if prod_obj and prod_obj.sku else "ARCHIVED",
+                    "barcode": prod_obj.barcode if prod_obj and prod_obj.barcode else "",
+                    "category": (prod_obj.category if prod_obj and prod_obj.category else "General"),
+                    "current_price": to_decimal(prod_obj.price if prod_obj else s.unit_price),
+                    "current_cost": to_decimal(prod_obj.purchase_cost if prod_obj else s.unit_cost),
+                    "current_stock": int(prod_obj.stock or 0) if prod_obj else 0,
+                    "min_stock": int(prod_obj.min_stock or 3) if prod_obj else 3,
+                    "units_sold": 0,
+                    "orders_set": set(),
+                    "gross_sales": Decimal("0.00"),
+                    "net_revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                }
+            st = sku_stats[s.item_name]
+            ord_id = s.invoice_number or f"{s.session_id}:{s.sold_at}"
+            st["units_sold"] += fin["qty"]
+            st["orders_set"].add(ord_id)
+            st["gross_sales"] += fin["gross"]
+            st["net_revenue"] += fin["net_rev"]
+            st["cogs"] += fin["cogs"]
+            order_baskets.setdefault(ord_id, set()).add(s.item_name)
+
+        # Market Basket co-occurrence pairs
+        pair_counts = {}
+        for basket in order_baskets.values():
+            if len(basket) < 2:
+                continue
+            sorted_items = sorted(basket)
+            for i in range(len(sorted_items)):
+                for j in range(i + 1, len(sorted_items)):
+                    pair = (sorted_items[i], sorted_items[j])
+                    pair_counts[pair] = pair_counts.get(pair, 0) + 1
+        top_pairs = [
+            {
+                "item_a": a,
+                "item_b": b,
+                "label": f"{a.capitalize()} + {b.capitalize()}",
+                "co_occurrence_count": cnt,
+            }
+            for (a, b), cnt in sorted(pair_counts.items(), key=lambda x: x[1], reverse=True)
+            if (not search_q or search_q in a.lower() or search_q in b.lower())
+        ][:8]
+
+        # Compute totals before filtering for accurate global share & ABC Pareto classification
+        tot_rev_all = sum((v["net_revenue"] for v in sku_stats.values()), Decimal("0.00"))
+        tot_units_all = sum(v["units_sold"] for v in sku_stats.values())
+
+        # Assign ABC Pareto Class strictly by revenue share
+        by_rev = sorted(sku_stats.values(), key=lambda v: v["net_revenue"], reverse=True)
+        cum_rev = Decimal("0.00")
+        abc_map = {}
+        for row in by_rev:
+            if row["units_sold"] == 0 or tot_rev_all <= Decimal("0.00"):
+                abc_map[row["item_name"]] = "C"
+                continue
+            share_before = (cum_rev / tot_rev_all) * Decimal(100)
+            cum_rev += row["net_revenue"]
+            if share_before < Decimal("70"):
+                abc_map[row["item_name"]] = "A"
+            elif share_before < Decimal("90"):
+                abc_map[row["item_name"]] = "B"
+            else:
+                abc_map[row["item_name"]] = "C"
+
+        products_out = []
+        fast_movers_low_stock = []
+        slow_movers = []
+        for st in sku_stats.values():
+            if cat_filter and st["category"].lower() != cat_filter.lower():
+                continue
+            if search_q and search_q not in st["item_name"].lower() and search_q not in st["sku"].lower():
+                continue
+
+            u_sold = st["units_sold"]
+            gp = st["net_revenue"] - st["cogs"]
+            velocity = round(u_sold / span_days, 2)
+            days_left = round(st["current_stock"] / velocity, 1) if velocity > 0 else (999.0 if st["current_stock"] > 0 else 0.0)
+
+            if u_sold == 0:
+                urgency = "SLOW_MOVER"
+            elif (days_left <= 5.0 or st["current_stock"] <= st["min_stock"]) and (velocity >= 0.5 or u_sold >= 5):
+                urgency = "CRITICAL_FAST_MOVER"
+            elif velocity >= 1.0 or abc_map.get(st["item_name"]) == "A":
+                urgency = "FAST_MOVER"
+            elif velocity >= 0.25:
+                urgency = "STEADY"
+            else:
+                urgency = "SLOW_MOVER"
+
+            entry = {
+                "item_name": st["item_name"],
+                "display_name": st["display_name"],
+                "sku": st["sku"],
+                "barcode": st["barcode"],
+                "category": st["category"],
+                "units_sold": u_sold,
+                "orders_count": len(st["orders_set"]),
+                "units_per_day": velocity,
+                "gross_sales": float(st["gross_sales"]),
+                "gross_sales_paise": to_paise(st["gross_sales"]),
+                "net_revenue": float(st["net_revenue"]),
+                "net_revenue_paise": to_paise(st["net_revenue"]),
+                "cogs": float(st["cogs"]),
+                "gross_profit": float(gp),
+                "gross_profit_paise": to_paise(gp),
+                "margin_pct": _pct(gp, st["net_revenue"]),
+                "revenue_share_pct": _pct(st["net_revenue"], tot_rev_all),
+                "units_share_pct": round((u_sold / tot_units_all) * 100, 2) if tot_units_all > 0 else 0.0,
+                "abc_class": abc_map.get(st["item_name"], "C"),
+                "current_stock": st["current_stock"],
+                "min_stock": st["min_stock"],
+                "days_of_stock_left": days_left,
+                "reorder_urgency": urgency,
+                "suggested_reorder_qty": max(int(round(velocity * 14)) - st["current_stock"], st["min_stock"] * 2) if urgency in ("CRITICAL_FAST_MOVER", "FAST_MOVER") else 0,
+            }
+            products_out.append(entry)
+            if urgency == "CRITICAL_FAST_MOVER":
+                fast_movers_low_stock.append(entry)
+            if urgency == "SLOW_MOVER" and st["current_stock"] > 0:
+                slow_movers.append(entry)
+
+        rank_key = rank_by if rank_by in ("units_sold", "net_revenue", "revenue", "gross_profit", "profit", "units_per_day", "velocity") else "units_sold"
+        if rank_key == "revenue":
+            rank_key = "net_revenue"
+        elif rank_key == "profit":
+            rank_key = "gross_profit"
+        elif rank_key == "velocity":
+            rank_key = "units_per_day"
+
+        products_out.sort(key=lambda r: (r[rank_key], r["net_revenue"], r["units_sold"]), reverse=True)
+        for idx, item in enumerate(products_out, start=1):
+            item["rank"] = idx
+
+        top_sold = [p for p in products_out if p["units_sold"] > 0]
+        cat_leaders = {}
+        for p in sorted(top_sold, key=lambda x: x["units_sold"], reverse=True):
+            if p["category"] not in cat_leaders:
+                cat_leaders[p["category"]] = p
+
+        return {
+            "success": True,
+            "period": {
+                "label": period_label,
+                "start_date": s_date or "All time",
+                "end_date": e_date or "Present",
+                "observation_days": span_days,
+            },
+            "summary": {
+                "total_skus_evaluated": len(products_out),
+                "active_selling_skus": len(top_sold),
+                "total_units_sold": tot_units_all,
+                "total_net_revenue": float(tot_rev_all),
+                "total_net_revenue_paise": to_paise(tot_rev_all),
+                "class_a_count": sum(1 for p in products_out if p["abc_class"] == "A"),
+                "fast_movers_at_risk": len(fast_movers_low_stock),
+                "slow_movers_with_stock": len(slow_movers),
+                "champion_sku": top_sold[0] if top_sold else None,
+            },
+            "products": products_out[:max_n],
+            "fast_movers_needing_reorder": fast_movers_low_stock[:10],
+            "slow_movers": slow_movers[:10],
+            "category_leaders": list(cat_leaders.values()),
+            "frequently_bought_together": top_pairs,
+        }
+
+
+def get_automation_rules():
+    with get_db() as db:
+        _ensure_automation_rules(db)
+        rows = db.query(AutomationRule).order_by(AutomationRule.id.asc()).all()
+        return {"success": True, "rules": [r.to_dict() for r in rows]}
+
+
+def update_automation_rule(rule_code, data, actor="Admin"):
+    with get_db() as db:
+        _ensure_automation_rules(db)
+        rule = db.query(AutomationRule).filter(AutomationRule.rule_code == str(rule_code or "").strip()).first()
+        if not rule:
+            return {"success": False, "message": f"Automation rule '{rule_code}' not found.", "status": 404}
+        if "is_enabled" in data:
+            rule.is_enabled = 1 if data["is_enabled"] else 0
+        if "recipient_email" in data:
+            em = str(data.get("recipient_email") or "").strip()
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", em):
+                return {"success": False, "message": "Valid recipient email address is required.", "status": 400}
+            rule.recipient_email = em[:150]
+        if "threshold_days" in data and str(data["threshold_days"]).strip() != "":
+            td = int(data["threshold_days"])
+            if not (1 <= td <= 365):
+                return {"success": False, "message": "threshold_days must be between 1 and 365.", "status": 400}
+            rule.threshold_days = td
+        if "auto_create_po" in data:
+            rule.auto_create_po = 1 if data["auto_create_po"] else 0
+        rule.updated_at = datetime.now(timezone.utc)
+        _write_audit_log(
+            db,
+            category="system",
+            action="AUTOMATION_RULE_UPDATED",
+            entity_type="automation_rule",
+            entity_id=rule.rule_code,
+            summary=f"Updated automation rule {rule.rule_code} (enabled={bool(rule.is_enabled)})",
+            actor=actor,
+        )
+        db.flush()
+        return {"success": True, "message": f"Automation rule '{rule.name}' updated.", "rule": rule.to_dict()}
+
+
+def _deliver_automation_email(db, recipient_email, subject, html_body, plain_body, tag_prefix, triggered_by):
+    os.makedirs(OUTBOX_DIR, exist_ok=True)
+    email_cfg = _ensure_email_config(db)
+    gst_cfg = db.query(GSTConfig).first()
+    store_name = (gst_cfg.store_name if gst_cfg and gst_cfg.store_name else "GroceryPro Enterprise")
+    now_dt = datetime.now(timezone.utc)
+    msg_id = f"<{tag_prefix}.{secrets.token_hex(4)}@grocerypro.local>"
+
+    msg = EmailMessage()
+    msg["Subject"] = subject[:240]
+    msg["From"] = f"{email_cfg.from_name} <{email_cfg.from_email}>"
+    msg["To"] = recipient_email
+    msg["Message-ID"] = msg_id
+    msg.set_content(plain_body)
+    msg.add_alternative(html_body, subtype="html")
+    msg.add_attachment(html_body.encode("utf-8"), maintype="text", subtype="html", filename=f"{tag_prefix}_{store_name.replace(' ', '_')}.html")
+
+    outbox_rel = None
+    status_val = "simulated_outbox"
+    err_msg = None
+    if email_cfg.delivery_mode == "smtp":
+        try:
+            if email_cfg.use_ssl:
+                with smtplib.SMTP_SSL(email_cfg.smtp_host, int(email_cfg.smtp_port or 465), timeout=12, context=ssl.create_default_context()) as s:
+                    if email_cfg.smtp_username and email_cfg.smtp_password:
+                        s.login(email_cfg.smtp_username, email_cfg.smtp_password)
+                    s.send_message(msg)
+            else:
+                with smtplib.SMTP(email_cfg.smtp_host, int(email_cfg.smtp_port or 587), timeout=12) as s:
+                    if email_cfg.use_tls:
+                        s.starttls(context=ssl.create_default_context())
+                    if email_cfg.smtp_username and email_cfg.smtp_password:
+                        s.login(email_cfg.smtp_username, email_cfg.smtp_password)
+                    s.send_message(msg)
+            status_val = "sent"
+        except Exception as exc:
+            status_val = "failed"
+            err_msg = str(exc)[:400]
+    else:
+        eml_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{now_dt.strftime('%Y%m%d_%H%M%S')}_{tag_prefix}.eml")
+        with open(os.path.join(OUTBOX_DIR, eml_name), "wb") as f:
+            f.write(msg.as_bytes())
+        outbox_rel = f"data/outbox/{eml_name}"
+        status_val = "simulated_outbox"
+
+    db.add(EmailDeliveryLog(
+        invoice_number=tag_prefix,
+        recipient_email=recipient_email,
+        subject=subject[:240],
+        delivery_mode=email_cfg.delivery_mode,
+        status=status_val,
+        outbox_file=outbox_rel,
+        message_id=msg_id,
+        triggered_by=f"auto_{triggered_by}"[:40],
+        error_message=err_msg,
+    ))
+    return status_val, outbox_rel, err_msg
+
+
+def run_analytics_automations(rule_code=None, recipient_email=None, triggered_by="manual", actor="Admin"):
+    """
+    Execute analytics & inventory automation rules:
+    - daily_sales_digest: generates sales KPI + top 5 best-sellers executive HTML email digest
+    - fast_mover_restock: detects high-velocity low-cover SKUs, sends alert & optionally auto-creates a Purchase Order
+    - slow_mover_watch: highlights stagnant stocked items for markdown/clearance
+    """
+    sa_data = get_sales_analytics_dashboard(period="30d", granularity="daily")
+    bs_data = get_best_selling_products_analysis(period="30d", rank_by="units_sold", limit=2000)
+    runs_out = []
+
+    with get_db() as db:
+        _ensure_automation_rules(db)
+        q = db.query(AutomationRule)
+        if rule_code:
+            q = q.filter(AutomationRule.rule_code == str(rule_code).strip())
+        else:
+            q = q.filter(AutomationRule.is_enabled == 1)
+        rules = q.all()
+        if not rules:
+            return {"success": False, "message": "No matching enabled automation rules found.", "status": 404}
+
+        now_dt = datetime.now(timezone.utc)
+        for rule in rules:
+            run_num = f"ARUN-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+            target_email = str(recipient_email or rule.recipient_email or "ops-analytics@grocerypro.in").strip()
+
+            if rule.rule_code == "daily_sales_digest":
+                summ = sa_data.get("summary", {})
+                top5 = bs_data.get("products", [])[:5]
+                rows_html = "".join(
+                    f"<tr><td style='padding:6px;border-bottom:1px solid #e5e7eb;'>#{p['rank']}</td>"
+                    f"<td style='padding:6px;border-bottom:1px solid #e5e7eb;font-weight:700;'>{p['display_name']}</td>"
+                    f"<td style='padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;'>{p['units_sold']}</td>"
+                    f"<td style='padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;'>₹{p['net_revenue']:,.2f}</td>"
+                    f"<td style='padding:6px;border-bottom:1px solid #e5e7eb;text-align:right;'>{p['abc_class']}</td></tr>"
+                    for p in top5
+                ) or "<tr><td colspan='5' style='padding:12px;text-align:center;'>No sales in period yet.</td></tr>"
+                html_body = (
+                    f"<html><body style='font-family:Arial,sans-serif;padding:20px;background:#f8fafc;'>"
+                    f"<div style='max-width:640px;margin:0 auto;background:#fff;border-radius:10px;border:1px solid #e2e8f0;padding:20px;'>"
+                    f"<h2 style='margin:0 0 8px;color:#065f46;'>Sales Analytics &amp; Best-Sellers Digest</h2>"
+                    f"<p style='font-size:13px;color:#374151;'>Gross Sales: <strong>₹{summ.get('gross_sales', 0.0):,.2f}</strong> &bull; Orders: <strong>{summ.get('orders_count', 0)}</strong> &bull; Gross Profit: <strong>₹{summ.get('gross_profit', 0.0):,.2f}</strong></p>"
+                    f"<table style='width:100%;border-collapse:collapse;font-size:12.5px;margin-top:10px;'><thead><tr style='background:#f1f5f9;'><th>Rank</th><th style='text-align:left;'>Product</th><th style='text-align:right;'>Units</th><th style='text-align:right;'>Revenue</th><th style='text-align:right;'>ABC</th></tr></thead><tbody>{rows_html}</tbody></table>"
+                    f"</div></body></html>"
+                )
+                plain_body = f"Sales Digest: Gross ₹{summ.get('gross_sales', 0.0):.2f} across {summ.get('orders_count', 0)} orders. Top SKUs analyzed: {len(top5)}."
+                em_status, outbox_rel, err_msg = _deliver_automation_email(
+                    db, target_email, f"GroceryPro Sales & Best-Sellers Digest ({date.today().strftime('%Y-%m-%d')})",
+                    html_body, plain_body, run_num, triggered_by
+                )
+                run_row = AutomationRunLog(
+                    run_number=run_num,
+                    rule_code=rule.rule_code,
+                    status="failed" if em_status == "failed" else "success",
+                    items_processed=len(top5),
+                    actions_taken=1 if em_status != "failed" else 0,
+                    summary=f"Dispatched Sales & Best-Sellers Digest to {target_email} ({em_status})",
+                    details_json=json.dumps({"outbox_file": outbox_rel, "top_skus": [p["item_name"] for p in top5], "error": err_msg}),
+                    triggered_by=triggered_by,
+                    actor=actor,
+                )
+
+            elif rule.rule_code == "fast_mover_restock":
+                at_risk = sorted(
+                    [
+                        p for p in bs_data.get("products", [])
+                        if p["units_sold"] > 0 and (p["days_of_stock_left"] <= float(rule.threshold_days or 5) or p["current_stock"] <= p["min_stock"])
+                    ],
+                    key=lambda x: (x["days_of_stock_left"], -x["units_per_day"]),
+                )
+                created_po_ref = None
+                if at_risk and rule.auto_create_po:
+                    active_sup = db.query(Supplier).filter(Supplier.is_active == 1).order_by(Supplier.id.asc()).first()
+                    if active_sup:
+                        po_ref = f"PO-AUTO-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+                        po = PurchaseOrder(supplier_id=active_sup.id, reference=po_ref, notes="Auto-generated by Fast-Mover Replenishment Rule")
+                        db.add(po)
+                        db.flush()
+                        for item in at_risk[:5]:
+                            p_obj = db.query(Product).filter(Product.name == item["item_name"]).first()
+                            rec_qty = max(10, int(item.get("suggested_reorder_qty") or 10))
+                            cost_d = to_decimal(p_obj.purchase_cost if p_obj else 0)
+                            db.add(PurchaseOrderLine(purchase_order_id=po.id, product_name=item["item_name"], ordered_qty=rec_qty, unit_cost=cost_d))
+                        created_po_ref = po_ref
+
+                outbox_rel = None
+                if at_risk:
+                    list_items_html = "".join(
+                        f"<li><strong>{x['display_name']}</strong> — Stock: {x['current_stock']}, Velocity: {x['units_per_day']}/day, Suggest PO: +{x['suggested_reorder_qty']}</li>"
+                        for x in at_risk[:10]
+                    )
+                    po_line_html = f"<p>Auto-drafted PO: <strong>{created_po_ref}</strong></p>" if created_po_ref else ""
+                    html_body = (
+                        f"<html><body style='font-family:Arial,sans-serif;padding:20px;'>"
+                        f"<h3>Fast-Mover Replenishment Alert ({len(at_risk)} SKUs &le; {rule.threshold_days}d cover)</h3>"
+                        f"<ul>{list_items_html}</ul>"
+                        f"{po_line_html}"
+                        f"</body></html>"
+                    )
+                    _, outbox_rel, _ = _deliver_automation_email(
+                        db, target_email, f"[Replenishment] {len(at_risk)} Fast-Moving SKUs Low Stock",
+                        html_body, f"{len(at_risk)} fast movers low stock.", run_num, triggered_by
+                    )
+                run_row = AutomationRunLog(
+                    run_number=run_num,
+                    rule_code=rule.rule_code,
+                    status="success",
+                    items_processed=len(bs_data.get("products", [])),
+                    actions_taken=len(at_risk) + (1 if created_po_ref else 0),
+                    summary=f"Flagged {len(at_risk)} fast-movers below {rule.threshold_days}d stock cover" + (f" & drafted {created_po_ref}" if created_po_ref else ""),
+                    details_json=json.dumps({"at_risk_skus": [x["item_name"] for x in at_risk], "auto_po": created_po_ref, "outbox_file": outbox_rel}),
+                    triggered_by=triggered_by,
+                    actor=actor,
+                )
+
+            else:  # slow_mover_watch
+                slow = bs_data.get("slow_movers", [])
+                run_row = AutomationRunLog(
+                    run_number=run_num,
+                    rule_code=rule.rule_code,
+                    status="success",
+                    items_processed=len(bs_data.get("products", [])),
+                    actions_taken=len(slow),
+                    summary=f"Identified {len(slow)} slow-moving stocked SKUs for markdown / bundle review",
+                    details_json=json.dumps({"slow_skus": [x["item_name"] for x in slow[:10]]}),
+                    triggered_by=triggered_by,
+                    actor=actor,
+                )
+
+            rule.last_run_at = now_dt
+            db.add(run_row)
+            _write_audit_log(
+                db,
+                category="inventory",
+                action="ANALYTICS_AUTOMATION_EXECUTED",
+                entity_type="automation_run",
+                entity_id=run_num,
+                summary=run_row.summary,
+                actor=actor,
+            )
+            db.flush()
+            runs_out.append(run_row.to_dict())
+
+    return {
+        "success": True,
+        "message": f"Executed {len(runs_out)} analytics automation rule(s).",
+        "runs": runs_out,
+    }
+
+
+def get_automation_logs(limit=50):
+    with get_db() as db:
+        rows = db.query(AutomationRunLog).order_by(desc(AutomationRunLog.id)).limit(min(max(int(limit or 50), 1), 200)).all()
+        return {"success": True, "logs": [r.to_dict() for r in rows]}
+
 
 
 

@@ -1327,6 +1327,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertIn(9, versions)
         self.assertIn(10, versions)
         self.assertIn(11, versions)
+        self.assertIn(12, versions)
 
         # 2. Idempotent re-run
         run_res = database.run_migrations()
@@ -2317,6 +2318,130 @@ class TestDatabaseAndAPI(unittest.TestCase):
         for rep in ("purchase_returns", "stock_transfers", "audit_trail"):
             ex = self.client.get(f"/api/admin/export/excel?report_type={rep}")
             self.assertEqual(ex.status_code, 200, f"Excel export failed for {rep}")
+            zf = zipfile.ZipFile(io.BytesIO(ex.data))
+            self.assertIn("xl/workbook.xml", zf.namelist())
+
+    def test_32_sales_chart_analytics_bestsellers_and_automation(self):
+        """
+        Verify Analytics & Automation Module:
+        - RBAC enforcement on sales-chart, best-sellers, and automation endpoints
+        - Interactive Sales Chart time-series across granularities (hourly, daily, weekly, monthly),
+          exact Decimal/paise summary, payment share, category breakdown, & peak-hour detection
+        - Best-Selling Product Analysis leaderboard (ranking by units/revenue/profit/velocity,
+          ABC Pareto classification, stock cover days, fast-mover reorder flags, market-basket pairs)
+        - Analytics Automation Rules (daily_sales_digest email outbox, fast_mover_restock auto-PO creation,
+          automation audit logs, & native Excel export for sales_analytics + best_sellers)
+        """
+        import email
+        import email.policy
+        import io
+        import zipfile
+
+        uid = uuid.uuid4().hex[:6]
+
+        # 1. RBAC guards when logged out
+        self.assertEqual(self.client.get("/api/admin/analytics/sales-chart").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/analytics/best-sellers").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/automation/rules").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/automation/run", json={}).status_code, 403)
+
+        # Authenticate as Admin
+        self.assertEqual(self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"}).status_code, 200)
+
+        # 2. Seed two active products + supplier + checkout sales for chart/basket/velocity coverage
+        star_item = f"mango_{uid}"
+        pair_item = f"cream_{uid}"
+        self.client.post("/api/admin/product/create", json={
+            "name": star_item, "price": 120.0, "purchase_cost": 70.0, "stock": 14, "min_stock": 5, "category": "Produce"
+        })
+        self.client.post("/api/admin/product/create", json={
+            "name": pair_item, "price": 80.0, "purchase_cost": 45.0, "stock": 20, "min_stock": 3, "category": "Dairy"
+        })
+        sup_res = self.client.post("/api/admin/suppliers", json={"name": f"Analytics Vendor {uid}"})
+        self.assertIn(sup_res.status_code, (200, 201))
+
+        # Checkout basket with both items (mango sold heavily: 11 units leaving only 3 stock <= min_stock 5!)
+        self.client.post("/api/cart/clear")
+        self.client.post("/api/cart/add", json={"item": star_item, "qty": 11})
+        self.client.post("/api/cart/add", json={"item": pair_item, "qty": 2})
+        chk = self.client.post("/api/checkout", json={"payment_method": "UPI"}).get_json()
+        self.assertTrue(chk["success"])
+
+        # 3. Interactive Sales Chart API across granularities
+        for gran in ("hourly", "daily", "weekly", "monthly"):
+            sc = self.client.get(f"/api/admin/analytics/sales-chart?period=30d&granularity={gran}")
+            self.assertEqual(sc.status_code, 200)
+            sc_data = sc.get_json()
+            self.assertTrue(sc_data["success"])
+            self.assertGreater(sc_data["summary"]["gross_sales_paise"], 0)
+            self.assertGreaterEqual(len(sc_data["series"]), 1)
+            self.assertIn("category_breakdown", sc_data)
+            self.assertIn("payment_breakdown", sc_data)
+
+        # 4. Best-Selling Product Analysis (rank_by, ABC Pareto, velocity, basket pairs)
+        bs_top = self.client.get("/api/admin/analytics/best-sellers?period=30d&rank_by=units_sold&limit=50").get_json()
+        self.assertTrue(bs_top["success"])
+        self.assertGreaterEqual(bs_top["summary"]["total_units_sold"], 13)
+
+        bs = self.client.get(f"/api/admin/analytics/best-sellers?period=30d&rank_by=units_sold&search={star_item}").get_json()
+        star_row = next(p for p in bs["products"] if p["item_name"] == star_item)
+        self.assertEqual(star_row["units_sold"], 11)
+        self.assertEqual(star_row["current_stock"], 3)
+        self.assertIn(star_row["abc_class"], ("A", "B", "C"))
+        self.assertEqual(star_row["reorder_urgency"], "CRITICAL_FAST_MOVER")
+        self.assertTrue(any(
+            (pr["item_a"] == pair_item and pr["item_b"] == star_item) or (pr["item_a"] == star_item and pr["item_b"] == pair_item)
+            for pr in bs["frequently_bought_together"]
+        ))
+
+        # 5. Analytics Automation Rules & Execution
+        rules_res = self.client.get("/api/admin/automation/rules").get_json()
+        self.assertTrue(rules_res["success"])
+        codes = {r["rule_code"] for r in rules_res["rules"]}
+        self.assertTrue({"daily_sales_digest", "fast_mover_restock", "slow_mover_watch"}.issubset(codes))
+
+        digest_email = f"exec_digest_{uid}@example.com"
+        upd_rule = self.client.post("/api/admin/automation/rules", json={
+            "rule_code": "daily_sales_digest",
+            "is_enabled": True,
+            "recipient_email": digest_email,
+        })
+        self.assertEqual(upd_rule.status_code, 200)
+
+        # Enable auto_create_po on fast_mover_restock
+        upd_po_rule = self.client.post("/api/admin/automation/rules", json={
+            "rule_code": "fast_mover_restock",
+            "is_enabled": True,
+            "threshold_days": 5,
+            "auto_create_po": True,
+            "recipient_email": digest_email,
+        })
+        self.assertEqual(upd_po_rule.status_code, 200)
+
+        run_res = self.client.post("/api/admin/automation/run", json={"triggered_by": "test_suite"})
+        self.assertEqual(run_res.status_code, 200)
+        run_data = run_res.get_json()
+        self.assertTrue(run_data["success"])
+        digest_run = next(r for r in run_data["runs"] if r["rule_code"] == "daily_sales_digest")
+        self.assertEqual(digest_run["status"], "success")
+        eml_path = os.path.join(database.BASE_DIR, digest_run["details"]["outbox_file"])
+        self.assertTrue(os.path.exists(eml_path))
+        with open(eml_path, "rb") as f:
+            parsed_msg = email.message_from_bytes(f.read(), policy=email.policy.default)
+        self.assertEqual(parsed_msg["To"], digest_email)
+
+        restock_run = next(r for r in run_data["runs"] if r["rule_code"] == "fast_mover_restock")
+        self.assertIn(star_item, restock_run["details"]["at_risk_skus"])
+        self.assertTrue(str(restock_run["details"].get("auto_po") or "").startswith("PO-AUTO-"))
+
+        # Check automation audit log & Excel exports
+        logs_res = self.client.get("/api/admin/automation/logs").get_json()
+        self.assertTrue(logs_res["success"])
+        self.assertGreaterEqual(len(logs_res["logs"]), 2)
+
+        for rep in ("sales_analytics", "best_sellers"):
+            ex = self.client.get(f"/api/admin/export/excel?report_type={rep}")
+            self.assertEqual(ex.status_code, 200)
             zf = zipfile.ZipFile(io.BytesIO(ex.data))
             self.assertIn("xl/workbook.xml", zf.namelist())
 
