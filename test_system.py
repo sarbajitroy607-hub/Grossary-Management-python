@@ -1322,6 +1322,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertEqual(versions, sorted(versions))
         self.assertIn(1, versions)
         self.assertIn(6, versions)
+        self.assertIn(7, versions)
 
         # 2. Idempotent re-run
         run_res = database.run_migrations()
@@ -1335,7 +1336,130 @@ class TestDatabaseAndAPI(unittest.TestCase):
         api_data = api_res.get_json()
         self.assertTrue(api_data["success"])
         self.assertTrue(api_data["status"]["is_up_to_date"])
-        self.assertGreaterEqual(len(api_data["history"]), 6)
+        self.assertGreaterEqual(len(api_data["history"]), 7)
+
+    def test_26_profit_and_loss_dashboard(self):
+        """
+        Verify Financial Management Profit & Loss (P&L) Dashboard:
+        - RBAC guards (403 for unauthenticated P&L / expenses endpoints)
+        - Batch & product-level COGS tracking on Sale records during atomic_checkout
+        - Operating expenses CRUD & validation (Rent, Utilities, etc.)
+        - Shrinkage & write-off loss inclusion in Income Statement
+        - Exact Decimal/paise arithmetic: Net Revenue - COGS = Gross Profit; Gross Profit - Expenses - Shrinkage = Net Profit
+        - Category & product margin breakdowns + inventory valuation
+        """
+        # 1. RBAC protection
+        self.assertEqual(self.client.get("/api/admin/pnl").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/expenses").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/expenses", json={"title": "Test", "amount": 100}).status_code, 403)
+
+        # Login as admin
+        login_res = self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"})
+        self.assertEqual(login_res.status_code, 200)
+
+        # 2. Setup product with known selling price & purchase cost + batch cost
+        p_name = f"pnl_olive_oil_{uuid.uuid4().hex[:6]}"
+        c_res = database.create_product(
+            name=p_name,
+            price=210.00,
+            stock=0,
+            category="Oils",
+            purchase_cost=140.00,
+            min_stock=2,
+            gst_rate=5.0,
+        )
+        self.assertTrue(c_res["success"])
+
+        b_res = database.create_product_batch(
+            product_name=p_name,
+            batch_number=f"LOT-PNL-{uuid.uuid4().hex[:5]}",
+            quantity=10,
+            purchase_cost=130.00,
+        )
+        self.assertTrue(b_res["success"])
+        batch_id = b_res["batch"]["id"]
+
+        # Record baseline P&L before test operations
+        base_pnl = self.client.get("/api/admin/pnl?period=today").get_json()["statement"]
+
+        # 3. Execute atomic checkout for 4 units -> COGS should snapshot at 4 * 130.00 = 520.00
+        sid = f"pnl-sess-{uuid.uuid4().hex[:8]}"
+        add_res = database.reserve_stock_and_add_to_cart(sid, p_name, 4)
+        self.assertTrue(add_res["success"])
+        chk = database.atomic_checkout(session_id=sid, payment_method="Cash", tender_amount=1000.00)
+        self.assertTrue(chk["success"])
+
+        # Verify sale line captures exact unit_cost and cogs_total
+        sales_recent = database.get_sales_history(limit=5)
+        matched_sale = next((s for s in sales_recent if s["item_name"] == p_name), None)
+        self.assertIsNotNone(matched_sale)
+        self.assertEqual(matched_sale["unit_cost"], 130.00)
+        self.assertEqual(matched_sale["cogs_total"], 520.00)
+        self.assertEqual(matched_sale["cogs_total_paise"], 52000)
+
+        # 4. Write off 1 damaged unit from batch -> Shrinkage loss = 130.00
+        wo_res = database.write_off_product_batch(batch_id, qty=1, reason="Damaged bottle during inspection")
+        self.assertTrue(wo_res["success"])
+
+        # 5. Operating Expenses CRUD & validation
+        bad_exp = self.client.post("/api/admin/expenses", json={"title": "Invalid Zero", "category": "Rent", "amount": 0})
+        self.assertEqual(bad_exp.status_code, 400)
+
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        exp1_res = self.client.post("/api/admin/expenses", json={
+            "title": "Store Electricity Bill",
+            "category": "Utilities",
+            "amount": 75.50,
+            "expense_date": today_str,
+            "payment_method": "UPI",
+            "reference": "EB-NOV-26",
+        })
+        self.assertEqual(exp1_res.status_code, 201)
+        exp1 = exp1_res.get_json()["expense"]
+        self.assertEqual(exp1["amount"], 75.50)
+        self.assertEqual(exp1["amount_paise"], 7550)
+
+        exp2_res = self.client.post("/api/admin/expenses", json={
+            "title": "Temporary Helper Wage",
+            "category": "Salaries & Wages",
+            "amount": 20.00,
+            "expense_date": today_str,
+        })
+        self.assertEqual(exp2_res.status_code, 201)
+        exp2_id = exp2_res.get_json()["expense"]["id"]
+
+        # Delete second expense and confirm removal
+        del_res = self.client.delete(f"/api/admin/expenses/{exp2_id}")
+        self.assertEqual(del_res.status_code, 200)
+        self.assertTrue(del_res.get_json()["success"])
+
+        # 6. Fetch P&L dashboard and validate incremental accounting invariants
+        pnl_res = self.client.get("/api/admin/pnl?period=today")
+        self.assertEqual(pnl_res.status_code, 200)
+        pnl = pnl_res.get_json()
+        self.assertTrue(pnl["success"])
+
+        st = pnl["statement"]
+        # Accounting equations hold to exact paise
+        self.assertEqual(st["gross_profit_paise"], st["net_revenue_paise"] - st["cogs_paise"])
+        self.assertEqual(st["total_expenses_paise"], st["operating_expenses_paise"] + st["shrinkage_loss_paise"])
+        self.assertEqual(st["net_profit_paise"], st["gross_profit_paise"] - st["total_expenses_paise"])
+
+        # Verify delta from our exact test actions
+        self.assertEqual(st["cogs_paise"] - base_pnl["cogs_paise"], 52000)
+        self.assertEqual(st["operating_expenses_paise"] - base_pnl["operating_expenses_paise"], 7550)
+        self.assertEqual(st["shrinkage_loss_paise"] - base_pnl["shrinkage_loss_paise"], 13000)
+
+        # Product profitability breakdown includes our item
+        prod_row = next((p for p in pnl["product_profitability"] if p["item_name"] == p_name), None)
+        self.assertIsNotNone(prod_row)
+        self.assertEqual(prod_row["units_sold"], 4)
+        self.assertEqual(prod_row["cogs"], 520.00)
+        self.assertGreater(prod_row["gross_profit"], 0)
+
+        # Category & Inventory Valuation checks
+        self.assertTrue(any(c["category"] == "Oils" for c in pnl["category_breakdown"]))
+        self.assertGreater(pnl["inventory_valuation"]["retail_value"], 0)
 
 
 if __name__ == "__main__":

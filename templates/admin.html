@@ -195,6 +195,9 @@
         <a href="#gst-management" class="nav-link" onclick="document.getElementById('gst-management').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">receipt_long</span> GST &amp; Invoices
         </a>
+        <a href="#pnl-dashboard" class="nav-link" onclick="document.getElementById('pnl-dashboard').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">trending_up</span> Profit &amp; Loss (P&amp;L)
+        </a>
       </nav>
     </div>
     <div>
@@ -240,6 +243,9 @@
             </button>
             <button class="btn btn-secondary btn-sm" onclick="document.getElementById('gst-management').scrollIntoView({behavior:'smooth'})">
               <span class="material-icons">receipt_long</span> GST &amp; Invoices
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('pnl-dashboard').scrollIntoView({behavior:'smooth'})">
+              <span class="material-icons">trending_up</span> P&amp;L Dashboard
             </button>
             <button class="btn btn-secondary btn-sm" onclick="exportInventoryCsv()">
               <span class="material-icons">upload_file</span> Bulk CSV Import
@@ -683,6 +689,156 @@
         </div>
       </section>
 
+      <!-- ═══ FINANCIAL MANAGEMENT: PROFIT & LOSS (P&L) DASHBOARD ═══ -->
+      <section class="table-card mb-lg" id="pnl-dashboard" style="margin-top:var(--space-lg);">
+        <div class="table-header" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="table-title">Financial Management · Profit &amp; Loss (P&amp;L) Dashboard</div>
+              <span id="pnl-period-badge" class="badge" style="background:#dcfce7;color:#15803d;font-weight:700;font-size:10.5px;">All Time</span>
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Exact Decimal &amp; Paise Income Statement · COGS, Gross Margin, Operating Expenses, Shrinkage Losses &amp; Net Operating Profit
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <button class="btn btn-secondary btn-sm" onclick="exportPnlCsv()" title="Download P&amp;L Statement CSV">
+              <span class="material-icons">download</span> Export P&amp;L CSV
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadPnlReport()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openExpenseModal()">
+              <span class="material-icons">add_circle</span> Record Expense
+            </button>
+          </div>
+        </div>
+
+        <!-- Date Range & Preset Controls -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:12px var(--space-lg);display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;">
+          <div style="display:flex;gap:6px;flex-wrap:wrap;" id="pnl-preset-btns">
+            <button class="btn btn-secondary btn-sm pnl-preset-btn" data-period="today" onclick="setPnlPreset('today')">Today</button>
+            <button class="btn btn-secondary btn-sm pnl-preset-btn" data-period="7d" onclick="setPnlPreset('7d')">Last 7 Days</button>
+            <button class="btn btn-secondary btn-sm pnl-preset-btn" data-period="30d" onclick="setPnlPreset('30d')">Last 30 Days</button>
+            <button class="btn btn-secondary btn-sm pnl-preset-btn" data-period="this_month" onclick="setPnlPreset('this_month')">This Month</button>
+            <button class="btn btn-primary btn-sm pnl-preset-btn" data-period="all" onclick="setPnlPreset('all')">All Time</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px;">
+            <span style="color:var(--outline);font-weight:600;">Custom Range:</span>
+            <input type="date" id="pnl-start-date" class="form-input" style="width:auto;padding:5px 8px;font-size:12px;"/>
+            <span style="color:var(--outline);">to</span>
+            <input type="date" id="pnl-end-date" class="form-input" style="width:auto;padding:5px 8px;font-size:12px;"/>
+            <button class="btn btn-secondary btn-sm" onclick="applyPnlCustomRange()">Apply</button>
+          </div>
+        </div>
+
+        <!-- Executive P&L KPI Strip -->
+        <div style="display:grid;grid-template-columns:repeat(5, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">Net Sales Revenue</div>
+            <div style="font-size:20px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="pnl-kpi-net-rev">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:3px;" id="pnl-kpi-gross-sub">Gross: ₹0.00 · 0 orders</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);letter-spacing:0.04em;">Cost of Goods Sold</div>
+            <div style="font-size:20px;font-weight:800;color:#b45309;margin-top:4px;" id="pnl-kpi-cogs">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:3px;" id="pnl-kpi-cogs-sub">0 units sold</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;background:#f8fafc;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#0284c7;letter-spacing:0.04em;">Gross Profit</div>
+            <div style="font-size:20px;font-weight:800;color:#0284c7;margin-top:4px;" id="pnl-kpi-gross-profit">₹0.00</div>
+            <div style="font-size:10.5px;font-weight:700;color:#0284c7;margin-top:3px;" id="pnl-kpi-gross-margin">Margin: 0.0%</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--error);letter-spacing:0.04em;">OPEX &amp; Shrinkage</div>
+            <div style="font-size:20px;font-weight:800;color:var(--error);margin-top:4px;" id="pnl-kpi-expenses">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:3px;" id="pnl-kpi-exp-sub">OPEX: ₹0.00 · Loss: ₹0.00</div>
+          </div>
+          <div id="pnl-net-card" style="border:1px solid #bbf7d0;border-radius:10px;padding:14px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);letter-spacing:0.04em;" id="pnl-kpi-net-label">Net Profit</div>
+            <div style="font-size:20px;font-weight:800;color:var(--primary);margin-top:4px;" id="pnl-kpi-net-profit">₹0.00</div>
+            <div style="font-size:10.5px;font-weight:700;color:var(--primary);margin-top:3px;" id="pnl-kpi-net-margin">Net Margin: 0.0%</div>
+          </div>
+        </div>
+
+        <!-- 2-Column Income Statement & Interactive Analytics -->
+        <div style="display:grid;grid-template-columns:1.1fr 1fr;gap:16px;padding:0 var(--space-lg) var(--space-md);">
+          <!-- Left: Structured Income Statement + Daily Trend Chart -->
+          <div style="display:flex;flex-direction:column;gap:14px;">
+            <div style="border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;background:#fff;">
+              <div style="background:#f8fafc;padding:10px 14px;border-bottom:1px solid #e2e8f0;display:flex;justify-content:space-between;align-items:center;">
+                <span style="font-size:12.5px;font-weight:800;color:var(--on-surface);">Income Statement (P&amp;L Waterfall)</span>
+                <span style="font-size:11px;color:var(--outline);" id="pnl-cogs-coverage">Cost Coverage: —</span>
+              </div>
+              <table class="data-table" style="font-size:12px;">
+                <tbody id="pnl-statement-body">
+                  <tr><td colspan="3" style="text-align:center;padding:24px;color:var(--outline);">Calculating Income Statement…</td></tr>
+                </tbody>
+              </table>
+            </div>
+
+            <!-- Visual Revenue vs Profit Trend -->
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:14px;background:#fff;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+                <div>
+                  <div style="font-size:12.5px;font-weight:800;color:var(--on-surface);">Daily Revenue vs Net Profit Trend</div>
+                  <div style="font-size:10.5px;color:var(--outline);">Comparing daily net sales against net operating profit</div>
+                </div>
+                <div style="display:flex;gap:10px;font-size:10.5px;font-weight:600;">
+                  <span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#0284c7;display:inline-block;"></span>Revenue</span>
+                  <span style="display:flex;align-items:center;gap:4px;"><span style="width:9px;height:9px;border-radius:2px;background:#15803d;display:inline-block;"></span>Net Profit</span>
+                </div>
+              </div>
+              <div id="pnl-trend-chart" style="min-height:130px;display:flex;align-items:flex-end;gap:6px;padding-top:8px;overflow-x:auto;">
+                <div style="width:100%;text-align:center;color:var(--outline);font-size:11.5px;padding:30px 0;">No sales or expense trend data in selected window.</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Right: Category / Product Profitability & Expense Mix Tabs -->
+          <div style="border:1px solid #e2e8f0;border-radius:10px;background:#fff;display:flex;flex-direction:column;overflow:hidden;">
+            <div style="background:#f8fafc;padding:8px 12px;border-bottom:1px solid #e2e8f0;display:flex;gap:6px;flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm pnl-tab-btn" data-tab="category" onclick="switchPnlTab('category')" style="font-size:11px;">Category Margins</button>
+              <button class="btn btn-secondary btn-sm pnl-tab-btn" data-tab="products" onclick="switchPnlTab('products')" style="font-size:11px;">Top / Low SKUs</button>
+              <button class="btn btn-secondary btn-sm pnl-tab-btn" data-tab="opex" onclick="switchPnlTab('opex')" style="font-size:11px;">Expense Mix</button>
+              <button class="btn btn-secondary btn-sm pnl-tab-btn" data-tab="valuation" onclick="switchPnlTab('valuation')" style="font-size:11px;">Stock Valuation</button>
+            </div>
+            <div id="pnl-tab-content" style="flex:1;overflow-y:auto;max-height:420px;padding:0;">
+              <div style="padding:32px;text-align:center;color:var(--outline);font-size:12px;">Loading breakdown…</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Operating Expenses Ledger -->
+        <div style="border-top:1px solid #e2e8f0;margin-top:4px;">
+          <div style="padding:12px var(--space-lg);display:flex;justify-content:space-between;align-items:center;background:#f8fafc;border-bottom:1px solid #e2e8f0;">
+            <div>
+              <span style="font-size:13px;font-weight:800;color:var(--on-surface);">Operating Expenses Ledger</span>
+              <span style="font-size:11px;color:var(--outline);margin-left:8px;">Rent, Salaries, Utilities, Logistics &amp; Overhead</span>
+            </div>
+            <span style="font-size:12px;color:var(--outline);">Entries: <strong id="pnl-expense-count" style="color:var(--on-surface);">0</strong></span>
+          </div>
+          <div style="overflow-x:auto;max-height:280px;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Description</th>
+                  <th>Category</th>
+                  <th>Payment Mode</th>
+                  <th>Reference / Notes</th>
+                  <th style="text-align:right;">Amount</th>
+                  <th></th>
+                </tr>
+              </thead>
+              <tbody id="pnl-expenses-body">
+                <tr><td colspan="7" style="text-align:center;padding:24px;color:var(--outline);">Loading expenses…</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -769,6 +925,13 @@
             <option value="28">28% (Luxury Goods)</option>
           </select>
         </div>
+        <div class="form-group">
+          <label class="form-label">Unit Purchase Cost / COGS (₹)</label>
+          <div class="form-input-icon" style="position:relative;">
+            <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">payments</span>
+            <input class="form-input" type="number" id="new-item-cost" placeholder="0.00" min="0" step="0.01" style="padding-left:40px;"/>
+          </div>
+        </div>
         <div id="add-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
           <span id="add-error-text"></span>
@@ -854,15 +1017,24 @@
             </div>
           </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">GST Tax Rate (%)</label>
-          <select class="form-input form-select" id="edit-item-gst">
-            <option value="0">0% (Nil / Exempt)</option>
-            <option value="5">5% (Staples / Groceries)</option>
-            <option value="12">12% (Processed Foods)</option>
-            <option value="18">18% (Standard Retail)</option>
-            <option value="28">28% (Luxury Goods)</option>
-          </select>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">GST Tax Rate (%)</label>
+            <select class="form-input form-select" id="edit-item-gst">
+              <option value="0">0% (Nil / Exempt)</option>
+              <option value="5">5% (Staples / Groceries)</option>
+              <option value="12">12% (Processed Foods)</option>
+              <option value="18">18% (Standard Retail)</option>
+              <option value="28">28% (Luxury Goods)</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Unit Purchase Cost / COGS (₹)</label>
+            <div class="form-input-icon" style="position:relative;">
+              <span class="material-icons" style="position:absolute;left:12px;top:50%;transform:translateY(-50%);font-size:17px;color:var(--outline);">payments</span>
+              <input class="form-input" type="number" id="edit-item-cost" min="0" step="0.01" placeholder="0.00" style="padding-left:40px;"/>
+            </div>
+          </div>
         </div>
         <div id="edit-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
@@ -1125,6 +1297,77 @@
         <button class="btn btn-secondary btn-sm" onclick="closeViewInvoiceModal()">Close</button>
         <button class="btn btn-primary btn-sm" id="inv-modal-print-btn" onclick="openPrintableInvoice()">
           <span class="material-icons">print</span> Open / Print Official Tax Invoice
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ RECORD OPERATING EXPENSE MODAL ═══ -->
+  <div class="modal-overlay" id="expense-modal">
+    <div class="modal" style="max-width:540px;">
+      <button class="modal-close" onclick="closeExpenseModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#b45309;font-size:22px;">receipt</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Record Operating Expense</div>
+          <div style="font-size:12px;color:var(--outline);">Track store overhead for Net Profit &amp; Loss reporting</div>
+        </div>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:14px;">
+        <div class="form-group">
+          <label class="form-label">Expense Description <span style="color:var(--error);">*</span></label>
+          <input class="form-input" id="exp-title" placeholder="e.g., Monthly Shop Rent, Electricity Bill, Packaging Rolls" maxlength="150"/>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Category <span style="color:var(--error);">*</span></label>
+            <select class="form-input form-select" id="exp-category">
+              <option value="Rent">Rent</option>
+              <option value="Salaries & Wages">Salaries &amp; Wages</option>
+              <option value="Utilities">Utilities</option>
+              <option value="Transport & Delivery">Transport &amp; Delivery</option>
+              <option value="Packaging">Packaging</option>
+              <option value="Marketing">Marketing</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Miscellaneous">Miscellaneous</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Amount (₹) <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="exp-amount" type="number" min="0.01" step="0.01" placeholder="0.00"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Expense Date <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="exp-date" type="date"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Payment Mode</label>
+            <select class="form-input form-select" id="exp-payment">
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Bank Transfer">Bank Transfer</option>
+              <option value="Card">Card</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Reference / Voucher # (Optional)</label>
+          <input class="form-input" id="exp-ref" placeholder="e.g., BILL-Nov26, VOUCH-104" maxlength="100"/>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Notes (Optional)</label>
+          <input class="form-input" id="exp-notes" placeholder="Additional audit notes" maxlength="255"/>
+        </div>
+        <div id="exp-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
+          <span class="material-icons" style="font-size:16px;">error_outline</span>
+          <span id="exp-error-text"></span>
+        </div>
+        <button class="btn btn-primary btn-full btn-lg" id="exp-save-btn" onclick="saveExpense()">
+          <span class="material-icons">save</span> Save Operating Expense
         </button>
       </div>
     </div>
@@ -1408,6 +1651,7 @@
       const expiry = document.getElementById('new-item-expiry') ? document.getElementById('new-item-expiry').value.trim() : '';
       const hsn = document.getElementById('new-item-hsn') ? document.getElementById('new-item-hsn').value.trim() : '';
       const gstRate = document.getElementById('new-item-gst') ? parseFloat(document.getElementById('new-item-gst').value) : 5.0;
+      const purchaseCost = document.getElementById('new-item-cost') ? parseFloat(document.getElementById('new-item-cost').value || '0') : 0;
       const errBox = document.getElementById('add-error');
       const errText = document.getElementById('add-error-text');
       errBox.classList.add('hidden');
@@ -1427,6 +1671,7 @@
           qty,
           price,
           category: cat,
+          purchase_cost: isNaN(purchaseCost) || purchaseCost < 0 ? 0 : purchaseCost,
           batch_number: batch || null,
           expiry_date: expiry || null,
           hsn_code: hsn || null,
@@ -1444,11 +1689,13 @@
         document.getElementById('new-item-name').value = '';
         document.getElementById('new-item-qty').value = '';
         document.getElementById('new-item-price').value = '';
+        if (document.getElementById('new-item-cost')) document.getElementById('new-item-cost').value = '';
         if (document.getElementById('new-item-batch')) document.getElementById('new-item-batch').value = '';
         if (document.getElementById('new-item-expiry')) document.getElementById('new-item-expiry').value = '';
         if (document.getElementById('new-item-hsn')) document.getElementById('new-item-hsn').value = '1006';
         if (document.getElementById('new-item-gst')) document.getElementById('new-item-gst').value = '5';
         await loadItems();
+        loadPnlReport();
       } else {
         errText.textContent = data.message;
         errBox.classList.remove('hidden');
@@ -1463,6 +1710,7 @@
       document.getElementById('edit-item-name').value = item.name;
       document.getElementById('edit-item-qty').value = item.stock;
       document.getElementById('edit-item-price').value = item.price;
+      if (document.getElementById('edit-item-cost')) document.getElementById('edit-item-cost').value = (item.purchase_cost !== undefined && item.purchase_cost !== null) ? item.purchase_cost : 0;
       const catSelect = document.getElementById('edit-item-cat');
       if (catSelect) catSelect.value = item.category || 'General';
       if (document.getElementById('edit-item-batch')) document.getElementById('edit-item-batch').value = item.batch_number || '';
@@ -1482,6 +1730,7 @@
       const newName = document.getElementById('edit-item-name').value.trim().toLowerCase();
       const qty = parseInt(document.getElementById('edit-item-qty').value);
       const price = parseFloat(document.getElementById('edit-item-price').value);
+      const purchaseCost = document.getElementById('edit-item-cost') ? parseFloat(document.getElementById('edit-item-cost').value || '0') : 0;
       const category = document.getElementById('edit-item-cat').value;
       const batch = document.getElementById('edit-item-batch') ? document.getElementById('edit-item-batch').value.trim() : '';
       const expiry = document.getElementById('edit-item-expiry') ? document.getElementById('edit-item-expiry').value.trim() : '';
@@ -1507,6 +1756,7 @@
             new_name: newName,
             stock: qty,
             price: price,
+            purchase_cost: isNaN(purchaseCost) || purchaseCost < 0 ? 0 : purchaseCost,
             category: category,
             batch_number: batch || null,
             expiry_date: expiry || null,
@@ -2642,6 +2892,442 @@
       }
     }
 
+    /* ── Profit & Loss (P&L) Financial Management ── */
+    let currentPnlState = { period: 'all', start_date: '', end_date: '', activeTab: 'category', data: null };
+
+    function setPnlPreset(period) {
+      currentPnlState.period = period;
+      currentPnlState.start_date = '';
+      currentPnlState.end_date = '';
+      const sInput = document.getElementById('pnl-start-date');
+      const eInput = document.getElementById('pnl-end-date');
+      if (sInput) sInput.value = '';
+      if (eInput) eInput.value = '';
+
+      document.querySelectorAll('.pnl-preset-btn').forEach(btn => {
+        if (btn.dataset.period === period) {
+          btn.classList.remove('btn-secondary');
+          btn.classList.add('btn-primary');
+        } else {
+          btn.classList.remove('btn-primary');
+          btn.classList.add('btn-secondary');
+        }
+      });
+      loadPnlReport();
+    }
+
+    function applyPnlCustomRange() {
+      const sVal = document.getElementById('pnl-start-date').value;
+      const eVal = document.getElementById('pnl-end-date').value;
+      if (!sVal && !eVal) {
+        setPnlPreset('all');
+        return;
+      }
+      currentPnlState.period = '';
+      currentPnlState.start_date = sVal;
+      currentPnlState.end_date = eVal;
+      document.querySelectorAll('.pnl-preset-btn').forEach(btn => {
+        btn.classList.remove('btn-primary');
+        btn.classList.add('btn-secondary');
+      });
+      loadPnlReport();
+    }
+
+    async function loadPnlReport() {
+      try {
+        const params = new URLSearchParams();
+        if (currentPnlState.period) {
+          params.set('period', currentPnlState.period);
+        } else {
+          if (currentPnlState.start_date) params.set('start_date', currentPnlState.start_date);
+          if (currentPnlState.end_date) params.set('end_date', currentPnlState.end_date);
+        }
+        const res = await fetch(`/api/admin/pnl?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load P&L dashboard');
+        currentPnlState.data = data;
+        renderPnlDashboard(data);
+      } catch (err) {
+        console.error('Failed to load P&L report:', err);
+      }
+    }
+
+    function fmtInr(val) {
+      const num = Number(val || 0);
+      const absStr = Math.abs(num).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+      return num < 0 ? `-₹${absStr}` : `₹${absStr}`;
+    }
+
+    function renderPnlDashboard(data) {
+      const st = data.statement || {};
+      const period = data.period || {};
+
+      const badgeEl = document.getElementById('pnl-period-badge');
+      if (badgeEl) badgeEl.textContent = period.label || 'All Time';
+
+      document.getElementById('pnl-kpi-net-rev').textContent = fmtInr(st.net_revenue);
+      document.getElementById('pnl-kpi-gross-sub').textContent = `Gross: ${fmtInr(st.gross_sales)} · ${st.orders_count || 0} orders`;
+      document.getElementById('pnl-kpi-cogs').textContent = fmtInr(st.cogs);
+      document.getElementById('pnl-kpi-cogs-sub').textContent = `${st.units_sold || 0} units sold`;
+      document.getElementById('pnl-kpi-gross-profit').textContent = fmtInr(st.gross_profit);
+      document.getElementById('pnl-kpi-gross-margin').textContent = `Margin: ${Number(st.gross_margin_pct || 0).toFixed(1)}%`;
+
+      document.getElementById('pnl-kpi-expenses').textContent = fmtInr(st.total_expenses);
+      document.getElementById('pnl-kpi-exp-sub').textContent = `OPEX: ${fmtInr(st.operating_expenses)} · Shrinkage: ${fmtInr(st.shrinkage_loss)}`;
+
+      const netProfit = Number(st.net_profit || 0);
+      const netCard = document.getElementById('pnl-net-card');
+      const netLabel = document.getElementById('pnl-kpi-net-label');
+      const netValEl = document.getElementById('pnl-kpi-net-profit');
+      const netMarginEl = document.getElementById('pnl-kpi-net-margin');
+      netValEl.textContent = fmtInr(netProfit);
+      netMarginEl.textContent = `Net Margin: ${Number(st.net_margin_pct || 0).toFixed(1)}%`;
+
+      if (netProfit < 0) {
+        netCard.style.background = '#fef2f2';
+        netCard.style.borderColor = '#fecaca';
+        netLabel.style.color = '#b91c1c';
+        netLabel.textContent = 'Net Loss';
+        netValEl.style.color = '#b91c1c';
+        netMarginEl.style.color = '#b91c1c';
+      } else {
+        netCard.style.background = '#f0fdf4';
+        netCard.style.borderColor = '#bbf7d0';
+        netLabel.style.color = 'var(--primary)';
+        netLabel.textContent = 'Net Profit';
+        netValEl.style.color = 'var(--primary)';
+        netMarginEl.style.color = 'var(--primary)';
+      }
+
+      const covEl = document.getElementById('pnl-cogs-coverage');
+      if (covEl) covEl.textContent = `COGS Coverage: ${Number(st.cogs_coverage_pct || 0).toFixed(1)}% of net sales`;
+
+      // Render Income Statement Waterfall
+      const stmtBody = document.getElementById('pnl-statement-body');
+      if (stmtBody) {
+        const netRev = Number(st.net_revenue || 0);
+        const pctShare = v => netRev > 0 ? `${((Number(v || 0) / netRev) * 100).toFixed(1)}%` : '0.0%';
+        stmtBody.innerHTML = `
+          <tr>
+            <td><strong>Gross Sales Receipts (Incl. GST)</strong></td>
+            <td style="text-align:right;color:var(--outline);font-size:11px;">Gross</td>
+            <td style="text-align:right;font-weight:700;">${fmtInr(st.gross_sales)}</td>
+          </tr>
+          <tr>
+            <td style="padding-left:22px;color:var(--outline);">Less: GST Collected (Tax Liability)</td>
+            <td style="text-align:right;color:var(--outline);font-size:11px;">Passthrough</td>
+            <td style="text-align:right;color:#b45309;">(${fmtInr(st.tax_collected)})</td>
+          </tr>
+          <tr style="background:#f8fafc;">
+            <td><strong>Net Sales Revenue (Excl. Tax)</strong></td>
+            <td style="text-align:right;font-weight:700;font-size:11px;">100.0%</td>
+            <td style="text-align:right;font-weight:800;color:var(--on-surface);">${fmtInr(st.net_revenue)}</td>
+          </tr>
+          <tr>
+            <td style="padding-left:22px;color:var(--outline);">Less: Cost of Goods Sold (COGS)</td>
+            <td style="text-align:right;color:var(--outline);font-size:11px;">${pctShare(st.cogs)}</td>
+            <td style="text-align:right;color:#b45309;">(${fmtInr(st.cogs)})</td>
+          </tr>
+          <tr style="background:#f0f9ff;">
+            <td><strong style="color:#0284c7;">Gross Profit</strong></td>
+            <td style="text-align:right;font-weight:700;color:#0284c7;font-size:11px;">${Number(st.gross_margin_pct || 0).toFixed(1)}%</td>
+            <td style="text-align:right;font-weight:800;color:#0284c7;">${fmtInr(st.gross_profit)}</td>
+          </tr>
+          <tr>
+            <td style="padding-left:22px;color:var(--outline);">Less: Operating Overhead (OPEX)</td>
+            <td style="text-align:right;color:var(--outline);font-size:11px;">${pctShare(st.operating_expenses)}</td>
+            <td style="text-align:right;color:var(--error);">(${fmtInr(st.operating_expenses)})</td>
+          </tr>
+          <tr>
+            <td style="padding-left:22px;color:var(--outline);">Less: Inventory Shrinkage &amp; Write-Offs (${st.shrinkage_units || 0} units)</td>
+            <td style="text-align:right;color:var(--outline);font-size:11px;">${pctShare(st.shrinkage_loss)}</td>
+            <td style="text-align:right;color:var(--error);">(${fmtInr(st.shrinkage_loss)})</td>
+          </tr>
+          <tr style="background:${netProfit >= 0 ? '#f0fdf4' : '#fef2f2'};border-top:2px solid #cbd5e1;">
+            <td><strong style="color:${netProfit >= 0 ? 'var(--primary)' : '#b91c1c'};">Net Operating ${netProfit >= 0 ? 'Profit' : 'Loss'}</strong></td>
+            <td style="text-align:right;font-weight:800;color:${netProfit >= 0 ? 'var(--primary)' : '#b91c1c'};font-size:11px;">${Number(st.net_margin_pct || 0).toFixed(1)}%</td>
+            <td style="text-align:right;font-weight:800;font-size:14px;color:${netProfit >= 0 ? 'var(--primary)' : '#b91c1c'};">${fmtInr(netProfit)}</td>
+          </tr>
+        `;
+      }
+
+      // Render Trend Bar Chart
+      const trendEl = document.getElementById('pnl-trend-chart');
+      const trend = (data.daily_trend || []).slice(-14);
+      if (trendEl) {
+        if (!trend.length) {
+          trendEl.innerHTML = '<div style="width:100%;text-align:center;color:var(--outline);font-size:11.5px;padding:30px 0;">No sales or expense trend data in selected window.</div>';
+        } else {
+          const maxVal = Math.max(1, ...trend.map(t => Math.max(Math.abs(t.revenue || 0), Math.abs(t.net_profit || 0))));
+          trendEl.innerHTML = trend.map(t => {
+            const revH = Math.max(4, Math.round(((t.revenue || 0) / maxVal) * 90));
+            const netVal = Number(t.net_profit || 0);
+            const profH = Math.max(4, Math.round((Math.abs(netVal) / maxVal) * 90));
+            const profColor = netVal >= 0 ? '#15803d' : '#dc2626';
+            const shortDate = (t.date || '').slice(5);
+            return `
+              <div style="flex:1;min-width:34px;display:flex;flex-direction:column;align-items:center;gap:4px;" title="${t.date}: Rev ${fmtInr(t.revenue)}, Net ${fmtInr(netVal)}">
+                <div style="height:94px;display:flex;align-items:flex-end;gap:3px;">
+                  <div style="width:10px;height:${revH}px;background:#0284c7;border-radius:3px 3px 0 0;"></div>
+                  <div style="width:10px;height:${profH}px;background:${profColor};border-radius:3px 3px 0 0;"></div>
+                </div>
+                <div style="font-size:9.5px;color:var(--outline);font-family:monospace;">${shortDate}</div>
+              </div>
+            `;
+          }).join('');
+        }
+      }
+
+      renderPnlTabContent();
+      renderExpensesLedger(data.expenses || []);
+    }
+
+    function switchPnlTab(tab) {
+      currentPnlState.activeTab = tab;
+      document.querySelectorAll('.pnl-tab-btn').forEach(btn => {
+        if (btn.dataset.tab === tab) {
+          btn.classList.remove('btn-secondary');
+          btn.classList.add('btn-primary');
+        } else {
+          btn.classList.remove('btn-primary');
+          btn.classList.add('btn-secondary');
+        }
+      });
+      renderPnlTabContent();
+    }
+
+    function renderPnlTabContent() {
+      const container = document.getElementById('pnl-tab-content');
+      const data = currentPnlState.data;
+      if (!container || !data) return;
+
+      const tab = currentPnlState.activeTab;
+      if (tab === 'category') {
+        const cats = data.category_breakdown || [];
+        if (!cats.length) {
+          container.innerHTML = '<div style="padding:36px;text-align:center;color:var(--outline);font-size:12px;">No category sales in selected period.</div>';
+          return;
+        }
+        container.innerHTML = `
+          <table class="data-table" style="font-size:11.5px;">
+            <thead><tr><th>Category</th><th style="text-align:right;">Units</th><th style="text-align:right;">Net Rev</th><th style="text-align:right;">COGS</th><th style="text-align:right;">Gross Profit</th><th style="text-align:right;">Margin</th></tr></thead>
+            <tbody>
+              ${cats.map(c => `
+                <tr>
+                  <td><strong>${supplierEscape(c.category)}</strong></td>
+                  <td style="text-align:right;">${c.units_sold}</td>
+                  <td style="text-align:right;">${fmtInr(c.revenue)}</td>
+                  <td style="text-align:right;color:#b45309;">${fmtInr(c.cogs)}</td>
+                  <td style="text-align:right;font-weight:700;color:${c.gross_profit >= 0 ? 'var(--primary)' : 'var(--error)'};">${fmtInr(c.gross_profit)}</td>
+                  <td style="text-align:right;"><span class="badge ${c.margin_pct >= 20 ? 'badge-success' : 'badge-warning'}" style="font-size:10px;">${Number(c.margin_pct || 0).toFixed(1)}%</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      } else if (tab === 'products') {
+        const prods = data.product_profitability || [];
+        if (!prods.length) {
+          container.innerHTML = '<div style="padding:36px;text-align:center;color:var(--outline);font-size:12px;">No product sales in selected period.</div>';
+          return;
+        }
+        container.innerHTML = `
+          <table class="data-table" style="font-size:11.5px;">
+            <thead><tr><th>Product</th><th style="text-align:right;">Qty</th><th style="text-align:right;">Net Rev</th><th style="text-align:right;">COGS</th><th style="text-align:right;">Profit</th><th style="text-align:right;">Margin</th></tr></thead>
+            <tbody>
+              ${prods.map(p => `
+                <tr>
+                  <td><strong>${supplierEscape(p.display_name)}</strong><div style="font-size:10px;color:var(--outline);">${supplierEscape(p.category)}</div></td>
+                  <td style="text-align:right;">${p.units_sold}</td>
+                  <td style="text-align:right;">${fmtInr(p.revenue)}</td>
+                  <td style="text-align:right;color:#b45309;">${fmtInr(p.cogs)}</td>
+                  <td style="text-align:right;font-weight:700;color:${p.gross_profit >= 0 ? 'var(--primary)' : 'var(--error)'};">${fmtInr(p.gross_profit)}</td>
+                  <td style="text-align:right;"><span class="badge ${p.margin_pct >= 15 ? 'badge-success' : 'badge-warning'}" style="font-size:10px;">${Number(p.margin_pct || 0).toFixed(1)}%</span></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      } else if (tab === 'opex') {
+        const mix = data.expense_breakdown || [];
+        if (!mix.length) {
+          container.innerHTML = '<div style="padding:36px;text-align:center;color:var(--outline);font-size:12px;">No operating expenses recorded in selected period. Click <strong>Record Expense</strong> to add store overhead.</div>';
+          return;
+        }
+        container.innerHTML = `
+          <table class="data-table" style="font-size:11.5px;">
+            <thead><tr><th>Expense Category</th><th style="text-align:right;">Entries</th><th style="text-align:right;">Share</th><th style="text-align:right;">Amount</th></tr></thead>
+            <tbody>
+              ${mix.map(m => `
+                <tr>
+                  <td><strong>${supplierEscape(m.category)}</strong></td>
+                  <td style="text-align:right;">${m.count}</td>
+                  <td style="text-align:right;">${Number(m.share_pct || 0).toFixed(1)}%</td>
+                  <td style="text-align:right;font-weight:700;color:var(--error);">${fmtInr(m.amount)}</td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        `;
+      } else if (tab === 'valuation') {
+        const val = data.inventory_valuation || {};
+        container.innerHTML = `
+          <div style="padding:18px;display:flex;flex-direction:column;gap:12px;">
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f8fafc;">
+              <div style="font-size:11px;font-weight:700;color:var(--outline);text-transform:uppercase;">On-Hand Stock at Cost Basis</div>
+              <div style="font-size:20px;font-weight:800;color:var(--on-surface);margin-top:4px;">${fmtInr(val.cost_value)}</div>
+              <div style="font-size:11px;color:var(--outline);margin-top:2px;">Total capital tied up in active shelf inventory</div>
+            </div>
+            <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0f9ff;">
+              <div style="font-size:11px;font-weight:700;color:#0284c7;text-transform:uppercase;">Retail Liquidation Value</div>
+              <div style="font-size:20px;font-weight:800;color:#0284c7;margin-top:4px;">${fmtInr(val.retail_value)}</div>
+              <div style="font-size:11px;color:var(--outline);margin-top:2px;">Expected gross sales value when sold at shelf price</div>
+            </div>
+            <div style="border:1px solid #bbf7d0;border-radius:10px;padding:12px;background:#f0fdf4;">
+              <div style="font-size:11px;font-weight:700;color:var(--primary);text-transform:uppercase;">Unrealized Inventory Gross Profit</div>
+              <div style="font-size:20px;font-weight:800;color:var(--primary);margin-top:4px;">${fmtInr(val.potential_profit)}</div>
+              <div style="font-size:11px;color:var(--outline);margin-top:2px;">Projected gross margin remaining in current warehouse stock</div>
+            </div>
+          </div>
+        `;
+      }
+    }
+
+    function renderExpensesLedger(expenses) {
+      const countEl = document.getElementById('pnl-expense-count');
+      if (countEl) countEl.textContent = expenses.length;
+      const body = document.getElementById('pnl-expenses-body');
+      if (!body) return;
+      if (!expenses.length) {
+        body.innerHTML = '<tr><td colspan="7" style="text-align:center;padding:24px;color:var(--outline);">No operating expenses recorded for this period.</td></tr>';
+        return;
+      }
+      body.innerHTML = expenses.map(e => `
+        <tr>
+          <td style="font-family:monospace;font-size:11.5px;">${supplierEscape(e.expense_date)}</td>
+          <td><strong>${supplierEscape(e.title)}</strong></td>
+          <td><span class="badge badge-neutral">${supplierEscape(e.category)}</span></td>
+          <td style="font-size:11.5px;">${supplierEscape(e.payment_method)}</td>
+          <td style="font-size:11.5px;color:var(--outline);">${supplierEscape(e.reference || e.notes || '—')}</td>
+          <td style="text-align:right;font-weight:700;color:var(--error);">${fmtInr(e.amount)}</td>
+          <td style="text-align:right;">
+            <button class="btn btn-ghost btn-sm" onclick="deleteExpense(${e.id})" style="color:var(--error);padding:4px 8px;font-size:11px;" title="Remove expense">
+              <span class="material-icons" style="font-size:15px;">delete_outline</span>
+            </button>
+          </td>
+        </tr>
+      `).join('');
+    }
+
+    function openExpenseModal() {
+      const d = document.getElementById('exp-date');
+      if (d && !d.value) d.value = new Date().toISOString().slice(0, 10);
+      document.getElementById('exp-error').classList.add('hidden');
+      document.getElementById('expense-modal').classList.add('open');
+    }
+
+    function closeExpenseModal() {
+      document.getElementById('expense-modal').classList.remove('open');
+    }
+
+    async function saveExpense() {
+      const title = document.getElementById('exp-title').value.trim();
+      const category = document.getElementById('exp-category').value;
+      const amount = parseFloat(document.getElementById('exp-amount').value);
+      const expenseDate = document.getElementById('exp-date').value;
+      const paymentMethod = document.getElementById('exp-payment').value;
+      const reference = document.getElementById('exp-ref').value.trim();
+      const notes = document.getElementById('exp-notes').value.trim();
+      const errBox = document.getElementById('exp-error');
+      const errText = document.getElementById('exp-error-text');
+      errBox.classList.add('hidden');
+
+      if (!title) { errText.textContent = 'Expense description is required.'; errBox.classList.remove('hidden'); return; }
+      if (isNaN(amount) || amount <= 0) { errText.textContent = 'Enter a valid positive amount.'; errBox.classList.remove('hidden'); return; }
+      if (!expenseDate) { errText.textContent = 'Expense date is required.'; errBox.classList.remove('hidden'); return; }
+
+      const btn = document.getElementById('exp-save-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-icons" style="animation:spin 1s linear infinite">sync</span> Saving…';
+
+      try {
+        const res = await fetch('/api/admin/expenses', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, category, amount, expense_date: expenseDate, payment_method: paymentMethod, reference, notes })
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">save</span> Save Operating Expense';
+        if (data.success) {
+          showToast(data.message || 'Operating expense recorded.', 'success');
+          document.getElementById('exp-title').value = '';
+          document.getElementById('exp-amount').value = '';
+          document.getElementById('exp-ref').value = '';
+          document.getElementById('exp-notes').value = '';
+          closeExpenseModal();
+          loadPnlReport();
+          loadDashboard();
+        } else {
+          errText.textContent = data.message || 'Failed to save expense.';
+          errBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">save</span> Save Operating Expense';
+        errText.textContent = 'Network error while saving expense.';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    async function deleteExpense(id) {
+      if (!confirm('Delete this operating expense entry from the P&L ledger?')) return;
+      try {
+        const res = await fetch(`/api/admin/expenses/${id}`, { method: 'DELETE' });
+        const data = await res.json();
+        if (data.success) {
+          showToast(data.message || 'Expense removed.', 'success');
+          loadPnlReport();
+          loadDashboard();
+        } else {
+          showToast(data.message || 'Failed to delete expense.', 'error');
+        }
+      } catch (err) {
+        showToast('Network error deleting expense.', 'error');
+      }
+    }
+
+    function exportPnlCsv() {
+      const data = currentPnlState.data;
+      if (!data || !data.statement) {
+        showToast('P&L report not loaded yet.', 'error');
+        return;
+      }
+      const st = data.statement;
+      const rows = [
+        ['GroceryPro Profit & Loss Statement', data.period.label],
+        ['Period Range', `${data.period.start_date} to ${data.period.end_date}`],
+        [],
+        ['Line Item', 'Amount (INR)', 'Margin / %'],
+        ['Gross Sales Receipts', st.gross_sales, ''],
+        ['GST Collected (Tax Liability)', st.tax_collected, ''],
+        ['Net Sales Revenue', st.net_revenue, '100.0%'],
+        ['Cost of Goods Sold (COGS)', st.cogs, ''],
+        ['Gross Profit', st.gross_profit, `${st.gross_margin_pct}%`],
+        ['Operating Expenses (OPEX)', st.operating_expenses, ''],
+        ['Inventory Shrinkage & Write-Offs', st.shrinkage_loss, `${st.shrinkage_units} units`],
+        ['Net Operating Profit', st.net_profit, `${st.net_margin_pct}%`],
+      ];
+      const csv = rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GroceryPro-PnL-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
     /* ── Init ── */
     loadItems();
     loadDashboard();
@@ -2652,6 +3338,7 @@
     loadGstConfig();
     loadGstTaxReport();
     loadInvoices();
+    loadPnlReport();
   </script>
 
   <style>

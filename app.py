@@ -78,7 +78,8 @@ from database import (
     create_product_batch, get_product_batches, get_product_batch_by_id,
     adjust_product_batch, recall_product_batch, write_off_product_batch,
     get_gst_config, update_gst_config, get_invoices, get_invoice_by_id_or_number, get_gst_tax_report,
-    get_migration_status, get_migration_history, run_migrations
+    get_migration_status, get_migration_history, run_migrations,
+    get_profit_and_loss_report, add_operating_expense, get_operating_expenses, delete_operating_expense
 )
 
 app = Flask(
@@ -949,6 +950,56 @@ def api_admin_migrations():
         return jsonify(res)
     status = get_migration_status()
     return jsonify({"success": True, "status": status, "history": status.get("history", [])})
+
+
+# ── Profit & Loss (P&L) & Operating Expenses API ─────────────────────
+@app.route("/api/admin/pnl", methods=["GET"])
+@admin_required
+def api_admin_pnl_report():
+    """Generate comprehensive Profit & Loss (P&L) statement and margin analytics."""
+    start_date = request.args.get("start_date")
+    end_date = request.args.get("end_date")
+    period = request.args.get("period")
+    report = get_profit_and_loss_report(start_date=start_date, end_date=end_date, period=period)
+    return jsonify(report)
+
+
+@app.route("/api/admin/expenses", methods=["GET", "POST"])
+@admin_required
+def api_admin_expenses():
+    """List or record operating expenses (Rent, Utilities, Salaries, etc.)."""
+    if request.method == "GET":
+        expenses = get_operating_expenses(
+            start_date=request.args.get("start_date"),
+            end_date=request.args.get("end_date"),
+            category=request.args.get("category"),
+            limit=request.args.get("limit", 200),
+        )
+        return jsonify({"success": True, "expenses": expenses})
+
+    data = request.json or {}
+    actor = session.get("admin_name") or session.get("admin_email") or "Admin"
+    res = add_operating_expense(
+        title=data.get("title"),
+        category=data.get("category", "Miscellaneous"),
+        amount=data.get("amount"),
+        expense_date=data.get("expense_date"),
+        payment_method=data.get("payment_method", "Cash"),
+        reference=data.get("reference"),
+        notes=data.get("notes"),
+        created_by=actor,
+    )
+    status_code = 201 if res.get("success") else 400
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/expenses/<int:expense_id>", methods=["DELETE"])
+@admin_required
+def api_admin_expense_delete(expense_id):
+    """Delete an operating expense entry."""
+    res = delete_operating_expense(expense_id)
+    status_code = 200 if res.get("success") else 404
+    return jsonify(res), status_code
 
 
 # ── Customer Auth API ────────────────────────────────────────────────

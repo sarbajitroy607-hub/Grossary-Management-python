@@ -14,15 +14,16 @@ import re
 import sys
 from decimal import Decimal, ROUND_HALF_UP, InvalidOperation
 from contextlib import contextmanager
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 # Ensure SQLAlchemy pure-Python fallbacks are resolved if compiled Cython .pyd modules
 # are blocked by Windows Application Control or environment policies.
 class _SQLAlchemyPurePythonFinder:
     def find_spec(self, fullname, path, target=None):
-        if fullname.startswith("sqlalchemy.engine._") and fullname.endswith("_cy"):
+        leaf = fullname.rsplit(".", 1)[-1]
+        if fullname.startswith("sqlalchemy.") and leaf.endswith("_cy"):
             for p in (path or []):
-                py_path = os.path.join(p, fullname.split(".")[-1] + ".py")
+                py_path = os.path.join(p, leaf + ".py")
                 if os.path.isfile(py_path):
                     return importlib.util.spec_from_file_location(fullname, py_path)
         return None
@@ -285,6 +286,8 @@ class Sale(Base):
     qty = Column(Integer, nullable=False, default=1)
     unit_price = Column(Numeric(12, 2, asdecimal=True), nullable=False)
     total = Column(Numeric(12, 2, asdecimal=True), nullable=False)
+    unit_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    cogs_total = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     hsn_code = Column(String(20), nullable=True, default="1006")
     taxable_value = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     gst_rate = Column(Numeric(5, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
@@ -299,6 +302,8 @@ class Sale(Base):
     def to_dict(self):
         unit_price_dec = to_decimal(self.unit_price)
         total_dec = to_decimal(self.total)
+        unit_cost_dec = to_decimal(self.unit_cost)
+        cogs_dec = to_decimal(self.cogs_total)
         taxable_dec = to_decimal(self.taxable_value)
         gst_rate_dec = to_decimal(self.gst_rate)
         cgst_dec = to_decimal(self.cgst_amount)
@@ -306,6 +311,8 @@ class Sale(Base):
         igst_dec = to_decimal(self.igst_amount)
         tender_dec = to_decimal(self.tender_amount)
         change_dec = to_decimal(self.change_due)
+        net_rev_dec = taxable_dec if taxable_dec > Decimal("0.00") else total_dec
+        gross_profit_dec = net_rev_dec - cogs_dec
 
         return {
             "id": self.id,
@@ -319,6 +326,12 @@ class Sale(Base):
             "unit_price_paise": to_paise(unit_price_dec),
             "total": float(total_dec),
             "total_paise": to_paise(total_dec),
+            "unit_cost": float(unit_cost_dec),
+            "unit_cost_paise": to_paise(unit_cost_dec),
+            "cogs_total": float(cogs_dec),
+            "cogs_total_paise": to_paise(cogs_dec),
+            "gross_profit": float(gross_profit_dec),
+            "gross_profit_paise": to_paise(gross_profit_dec),
             "hsn_code": self.hsn_code or "1006",
             "taxable_value": float(taxable_dec),
             "gst_rate": float(gst_rate_dec),
@@ -361,13 +374,17 @@ class InventoryMovement(Base):
     quantity_delta = Column(Integer, nullable=False)
     quantity_after = Column(Integer, nullable=False)
     movement_type = Column(String(30), nullable=False)
+    unit_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     reason = Column(String(255), nullable=True)
     reference = Column(String(100), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
 
     def to_dict(self):
+        cost_dec = to_decimal(self.unit_cost)
+        impact_dec = cost_dec * Decimal(abs(int(self.quantity_delta or 0)))
         return {"id": self.id, "product_name": self.product_name, "quantity_delta": self.quantity_delta,
                 "quantity_after": self.quantity_after, "movement_type": self.movement_type,
+                "unit_cost": float(cost_dec), "cost_impact": float(impact_dec),
                 "reason": self.reason or "", "reference": self.reference or "",
                 "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else ""}
 
@@ -647,6 +664,42 @@ class Invoice(Base):
         }
 
 
+class OperatingExpense(Base):
+    """
+    Tracks store operating overhead (Rent, Utilities, Salaries, Transport,
+    Packaging, Marketing, Maintenance) for Profit & Loss accounting.
+    """
+    __tablename__ = "operating_expenses"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    title = Column(String(150), nullable=False)
+    category = Column(String(60), nullable=False, default="Miscellaneous", index=True)
+    amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    expense_date = Column(String(10), nullable=False, index=True)  # YYYY-MM-DD
+    payment_method = Column(String(50), nullable=False, default="Cash")
+    reference = Column(String(100), nullable=True)
+    notes = Column(String(255), nullable=True)
+    created_by = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        amt_dec = to_decimal(self.amount)
+        return {
+            "id": self.id,
+            "title": self.title,
+            "category": self.category or "Miscellaneous",
+            "amount": float(amt_dec),
+            "amount_paise": to_paise(amt_dec),
+            "amount_decimal": str(amt_dec),
+            "expense_date": self.expense_date,
+            "payment_method": self.payment_method or "Cash",
+            "reference": self.reference or "",
+            "notes": self.notes or "",
+            "created_by": self.created_by or "Admin",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -772,6 +825,28 @@ def _migration_006_financial_indexes(conn):
             pass
 
 
+def _migration_007_pnl_and_expenses(conn):
+    """Add COGS tracking columns to sales/movements and ensure operating_expenses indexes exist."""
+    sales_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sales);")).fetchall()]
+    if "unit_cost" not in sales_cols:
+        conn.execute(text("ALTER TABLE sales ADD COLUMN unit_cost NUMERIC(12, 2) DEFAULT 0;"))
+    if "cogs_total" not in sales_cols:
+        conn.execute(text("ALTER TABLE sales ADD COLUMN cogs_total NUMERIC(12, 2) DEFAULT 0;"))
+
+    mov_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(inventory_movements);")).fetchall()]
+    if "unit_cost" not in mov_cols:
+        conn.execute(text("ALTER TABLE inventory_movements ADD COLUMN unit_cost NUMERIC(12, 2) DEFAULT 0;"))
+
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS ix_operating_expenses_date ON operating_expenses(expense_date);",
+        "CREATE INDEX IF NOT EXISTS ix_operating_expenses_category ON operating_expenses(category);",
+    ]:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+
+
 AVAILABLE_MIGRATIONS = [
     (1, "001_core_schema", _migration_001_core_schema),
     (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
@@ -779,6 +854,7 @@ AVAILABLE_MIGRATIONS = [
     (4, "004_product_catalog_fields", _migration_004_product_catalog_fields),
     (5, "005_enterprise_tables", _migration_005_enterprise_tables),
     (6, "006_financial_indexes", _migration_006_financial_indexes),
+    (7, "007_pnl_and_expenses", _migration_007_pnl_and_expenses),
 ]
 
 
@@ -1317,27 +1393,37 @@ def record_sale(
     change_due=0.0,
     customer_id=None,
     customer_name=None,
+    unit_cost=None,
 ):
-    """Insert one sale record with tender reconciliation into SQLite."""
+    """Insert one sale record with tender reconciliation and COGS tracking into SQLite."""
     sold_at = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     qty_int = int(qty)
-    price_val = float(unit_price)
-    total_val = round(qty_int * price_val, 2)
+    price_dec = to_decimal(unit_price)
+    total_dec = (Decimal(qty_int) * price_dec).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
     clean_item = str(item_name).lower().strip()
 
     with get_db() as db:
+        if unit_cost is None:
+            prod = db.query(Product).filter(Product.name == clean_item).first()
+            cost_dec = to_decimal(prod.purchase_cost) if prod else Decimal("0.00")
+        else:
+            cost_dec = to_decimal(unit_cost)
+        cogs_dec = (Decimal(qty_int) * cost_dec).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
         sale = Sale(
             session_id=session_id,
             customer_id=int(customer_id) if customer_id else None,
             customer_name=str(customer_name).strip() if customer_name else None,
             item_name=clean_item,
             qty=qty_int,
-            unit_price=price_val,
-            total=total_val,
+            unit_price=price_dec,
+            total=total_dec,
+            unit_cost=cost_dec,
+            cogs_total=cogs_dec,
             sold_at=sold_at,
             payment_method=payment_method or "Cash",
-            tender_amount=round(float(tender_amount or 0.0), 2),
-            change_due=round(float(change_due or 0.0), 2),
+            tender_amount=to_decimal(tender_amount),
+            change_due=to_decimal(change_due),
         )
         db.add(sale)
 
@@ -2085,8 +2171,11 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
             db.add(InventoryMovement(product_name=item["name"], quantity_delta=-item["qty"],
                    quantity_after=prod.stock, movement_type="sale", reason="Completed checkout", reference=inv_number))
 
-            # FEFO / FIFO Batch Stock Depletion
+            # FEFO / FIFO Batch Stock Depletion & Exact COGS Calculation
             needed_batch_qty = item["qty"]
+            line_cogs = Decimal("0.00")
+            prod_default_cost = to_decimal(prod.purchase_cost)
+
             active_batches = db.query(ProductBatch).filter(
                 ProductBatch.product_name == prod.name,
                 ProductBatch.status == "active",
@@ -2103,11 +2192,23 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
                 if needed_batch_qty <= 0:
                     break
                 deduct_qty = min(b.quantity, needed_batch_qty)
+                batch_unit_cost = to_decimal(b.purchase_cost)
+                if batch_unit_cost == Decimal("0.00") and prod_default_cost > Decimal("0.00"):
+                    batch_unit_cost = prod_default_cost
+                line_cogs += (Decimal(deduct_qty) * batch_unit_cost).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
                 b.quantity -= deduct_qty
                 needed_batch_qty -= deduct_qty
                 if b.quantity == 0:
                     b.status = "depleted"
                 b.updated_at = datetime.now(timezone.utc)
+
+            if needed_batch_qty > 0:
+                line_cogs += (Decimal(needed_batch_qty) * prod_default_cost).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+            unit_cost_dec = (line_cogs / Decimal(item["qty"])).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if item["qty"] > 0 else prod_default_cost
+            item["unit_cost"] = float(unit_cost_dec)
+            item["cogs_total"] = float(line_cogs)
 
             remaining_batches = [b for b in active_batches if b.quantity > 0]
             if not remaining_batches:
@@ -2157,6 +2258,8 @@ def atomic_checkout(session_id, payment_method="Cash", tender_amount=0.0,
                 qty=item["qty"],
                 unit_price=item["price"],
                 total=item["total"],
+                unit_cost=to_decimal(item.get("unit_cost", 0)),
+                cogs_total=to_decimal(item.get("cogs_total", 0)),
                 hsn_code=item["hsn_code"],
                 taxable_value=item["taxable_value"],
                 gst_rate=item["gst_rate"],
@@ -2461,28 +2564,469 @@ def get_inventory_movements(limit=100, product_name=None, direction=None, produc
 
 
 def get_dashboard_metrics():
-    """Analytics derived exclusively from persisted products, customers and sales."""
+    """Analytics derived exclusively from persisted products, customers, expenses and sales."""
     with get_db() as db:
         products = db.query(Product).filter(Product.is_active == 1).all()
+        prod_cost_map = {p.name: to_decimal(p.purchase_cost) for p in products}
         sales = db.query(Sale).all()
-        total_revenue = round(sum(float(s.total or 0) for s in sales), 2)
-        total_cost = round(sum(float(s.unit_price or 0) * s.qty for s in sales), 2)
+
+        total_revenue_dec = Decimal("0.00")
+        net_sales_dec = Decimal("0.00")
+        total_cogs_dec = Decimal("0.00")
         days = {}
-        payments = {"Cash": 0, "UPI": 0, "Card": 0}
+        payments = {"Cash": Decimal("0.00"), "UPI": Decimal("0.00"), "Card": Decimal("0.00")}
         best = {}
         for sale in sales:
+            s_total = to_decimal(sale.total)
+            s_taxable = to_decimal(sale.taxable_value)
+            s_net = s_taxable if s_taxable > Decimal("0.00") else s_total
+            s_cogs = to_decimal(sale.cogs_total)
+            if s_cogs == Decimal("0.00"):
+                s_unit_cost = to_decimal(sale.unit_cost)
+                if s_unit_cost == Decimal("0.00"):
+                    s_unit_cost = prod_cost_map.get(sale.item_name, Decimal("0.00"))
+                s_cogs = (s_unit_cost * Decimal(int(sale.qty or 0))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+            total_revenue_dec += s_total
+            net_sales_dec += s_net
+            total_cogs_dec += s_cogs
+
             day = (sale.sold_at or "")[:10]
-            days[day] = round(days.get(day, 0) + float(sale.total or 0), 2)
-            payments[sale.payment_method] = round(payments.get(sale.payment_method, 0) + float(sale.total or 0), 2)
+            days[day] = days.get(day, Decimal("0.00")) + s_total
+            pm = sale.payment_method or "Cash"
+            payments[pm] = payments.get(pm, Decimal("0.00")) + s_total
             best[sale.item_name] = best.get(sale.item_name, 0) + int(sale.qty or 0)
-        inventory_value = round(sum(float(p.purchase_cost or 0) * p.stock for p in products), 2)
+
+        gross_profit_dec = net_sales_dec - total_cogs_dec
+        opex_dec = sum((to_decimal(e.amount) for e in db.query(OperatingExpense).all()), Decimal("0.00"))
+        inventory_value_dec = sum((to_decimal(p.purchase_cost) * Decimal(int(p.stock or 0)) for p in products), Decimal("0.00"))
+
         return {
-            "total_revenue": total_revenue, "total_orders": len({(s.session_id, s.sold_at) for s in sales}),
-            "total_products": len(products), "low_stock_products": sum(p.stock <= p.min_stock for p in products),
-            "total_customers": db.query(Customer).count(), "estimated_gross_profit": round(total_revenue - total_cost, 2),
-            "inventory_value": inventory_value, "daily_sales": [{"date": k, "total": v} for k, v in sorted(days.items())[-31:]],
-            "payment_distribution": payments,
+            "total_revenue": float(total_revenue_dec),
+            "net_revenue": float(net_sales_dec),
+            "total_cogs": float(total_cogs_dec),
+            "total_orders": len({(s.session_id, s.sold_at) for s in sales}),
+            "total_products": len(products),
+            "low_stock_products": sum(p.stock <= p.min_stock for p in products),
+            "total_customers": db.query(Customer).count(),
+            "estimated_gross_profit": float(gross_profit_dec),
+            "operating_expenses": float(opex_dec),
+            "net_profit": float(gross_profit_dec - opex_dec),
+            "inventory_value": float(inventory_value_dec),
+            "daily_sales": [{"date": k, "total": float(v)} for k, v in sorted(days.items())[-31:]],
+            "payment_distribution": {k: float(v) for k, v in payments.items()},
             "best_selling_products": [{"name": k, "qty": v} for k, v in sorted(best.items(), key=lambda x: x[1], reverse=True)[:5]],
+        }
+
+
+# ── Operating Expenses & Profit & Loss (P&L) Analytics Engine ─────────
+EXPENSE_CATEGORIES = [
+    "Rent",
+    "Salaries & Wages",
+    "Utilities",
+    "Transport & Delivery",
+    "Packaging",
+    "Marketing",
+    "Maintenance",
+    "Miscellaneous",
+]
+
+
+def add_operating_expense(title, category, amount, expense_date=None, payment_method="Cash",
+                          reference=None, notes=None, created_by="Admin"):
+    """Record a store operating expense using exact Decimal precision."""
+    clean_title = str(title or "").strip()
+    if not clean_title:
+        return {"success": False, "message": "Expense description/title is required."}
+
+    clean_cat = str(category or "Miscellaneous").strip() or "Miscellaneous"
+    try:
+        amt_dec = to_decimal(amount)
+    except Exception:
+        return {"success": False, "message": "Valid positive expense amount is required."}
+    if amt_dec <= Decimal("0.00"):
+        return {"success": False, "message": "Expense amount must be greater than zero."}
+
+    exp_date = str(expense_date or date.today().strftime("%Y-%m-%d")).strip()
+    try:
+        datetime.strptime(exp_date, "%Y-%m-%d")
+    except ValueError:
+        return {"success": False, "message": "Expense date must be in YYYY-MM-DD format."}
+
+    pm = str(payment_method or "Cash").strip() or "Cash"
+
+    with get_db() as db:
+        exp = OperatingExpense(
+            title=clean_title[:150],
+            category=clean_cat[:60],
+            amount=amt_dec,
+            expense_date=exp_date,
+            payment_method=pm[:50],
+            reference=str(reference or "").strip()[:100] or None,
+            notes=str(notes or "").strip()[:255] or None,
+            created_by=str(created_by or "Admin")[:100],
+        )
+        db.add(exp)
+        db.flush()
+        return {
+            "success": True,
+            "message": f"Recorded expense '{clean_title}' (₹{float(amt_dec):.2f}).",
+            "expense": exp.to_dict(),
+        }
+
+
+def get_operating_expenses(start_date=None, end_date=None, category=None, limit=200):
+    """Retrieve recorded operating expenses with optional date & category filters."""
+    with get_db() as db:
+        query = db.query(OperatingExpense)
+        if start_date:
+            query = query.filter(OperatingExpense.expense_date >= str(start_date).strip())
+        if end_date:
+            query = query.filter(OperatingExpense.expense_date <= str(end_date).strip())
+        if category:
+            query = query.filter(OperatingExpense.category == str(category).strip())
+        rows = query.order_by(desc(OperatingExpense.expense_date), desc(OperatingExpense.id)).limit(
+            min(max(int(limit), 1), 500)
+        ).all()
+        return [r.to_dict() for r in rows]
+
+
+def delete_operating_expense(expense_id):
+    """Delete an operating expense entry by ID."""
+    try:
+        eid = int(expense_id)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Invalid expense ID."}
+    with get_db() as db:
+        exp = db.query(OperatingExpense).filter(OperatingExpense.id == eid).first()
+        if not exp:
+            return {"success": False, "message": "Expense entry not found."}
+        title = exp.title
+        db.delete(exp)
+        return {"success": True, "message": f"Deleted expense '{title}'."}
+
+
+def _resolve_pnl_date_range(start_date=None, end_date=None, period=None):
+    """Resolve preset period tokens ('today', '7d', '30d', 'this_month', 'all') into YYYY-MM-DD bounds."""
+    today = date.today()
+    p = str(period or "").strip().lower()
+    if p == "today":
+        s = today.strftime("%Y-%m-%d")
+        return s, s, "Today"
+    if p == "7d":
+        return (today - timedelta(days=6)).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d"), "Last 7 Days"
+    if p == "30d":
+        return (today - timedelta(days=29)).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d"), "Last 30 Days"
+    if p == "this_month":
+        return today.replace(day=1).strftime("%Y-%m-%d"), today.strftime("%Y-%m-%d"), "This Month"
+    if p == "all":
+        return None, None, "All Time"
+
+    s_clean = str(start_date).strip() if start_date else None
+    e_clean = str(end_date).strip() if end_date else None
+    if s_clean or e_clean:
+        label = f"{s_clean or 'Start'} to {e_clean or 'Present'}"
+        return s_clean, e_clean, label
+    return None, None, "All Time"
+
+
+def get_profit_and_loss_report(start_date=None, end_date=None, period=None):
+    """
+    Generate an enterprise Profit & Loss (P&L) Income Statement with Decimal & Paise precision:
+    - Gross Sales Receipts, GST/Tax Liability Collected, Net Sales Revenue (Excl. Tax)
+    - Cost of Goods Sold (COGS) from batch/unit cost snapshots (with product cost fallback)
+    - Gross Profit & Gross Margin %
+    - Operating Expenses (OPEX) by category
+    - Inventory Shrinkage & Spoilage Write-Offs (write_off / recall movements)
+    - Net Profit (Operating Income) & Net Margin %
+    - Daily P&L Trend, Category Profitability, Product Profitability, and Inventory Valuation
+    """
+    s_date, e_date, period_label = _resolve_pnl_date_range(start_date, end_date, period)
+
+    with get_db() as db:
+        all_products = db.query(Product).all()
+        prod_map = {p.name: p for p in all_products}
+
+        sales_q = db.query(Sale)
+        if s_date:
+            sales_q = sales_q.filter(Sale.sold_at >= f"{s_date} 00:00:00")
+        if e_date:
+            sales_q = sales_q.filter(Sale.sold_at <= f"{e_date} 23:59:59")
+        sales = sales_q.order_by(Sale.sold_at.asc()).all()
+
+        exp_q = db.query(OperatingExpense)
+        if s_date:
+            exp_q = exp_q.filter(OperatingExpense.expense_date >= s_date)
+        if e_date:
+            exp_q = exp_q.filter(OperatingExpense.expense_date <= e_date)
+        expenses = exp_q.order_by(desc(OperatingExpense.expense_date), desc(OperatingExpense.id)).all()
+
+        mov_q = db.query(InventoryMovement).filter(InventoryMovement.movement_type.in_(["write_off", "recall"]))
+        shrink_movements = mov_q.all()
+        if s_date or e_date:
+            filtered_movs = []
+            for m in shrink_movements:
+                m_day = m.created_at.strftime("%Y-%m-%d") if m.created_at else ""
+                if s_date and m_day < s_date:
+                    continue
+                if e_date and m_day > e_date:
+                    continue
+                filtered_movs.append(m)
+            shrink_movements = filtered_movs
+
+        gross_sales_dec = Decimal("0.00")
+        net_revenue_dec = Decimal("0.00")
+        tax_collected_dec = Decimal("0.00")
+        total_cogs_dec = Decimal("0.00")
+        total_units_sold = 0
+        orders_set = set()
+        revenue_with_cost_dec = Decimal("0.00")
+
+        daily_map = {}
+        cat_map = {}
+        prod_perf = {}
+
+        for s in sales:
+            qty_int = int(s.qty or 0)
+            total_units_sold += qty_int
+            orders_set.add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
+
+            s_total = to_decimal(s.total)
+            s_taxable = to_decimal(s.taxable_value)
+            s_tax = to_decimal(s.cgst_amount) + to_decimal(s.sgst_amount) + to_decimal(s.igst_amount)
+
+            if s_taxable > Decimal("0.00"):
+                s_net_rev = s_taxable
+                # Handle inclusive vs exclusive invoice line total consistency
+                if s_total >= s_net_rev:
+                    s_gross = s_total
+                else:
+                    s_gross = s_net_rev + s_tax
+            else:
+                s_net_rev = s_total
+                s_gross = s_total + s_tax
+
+            prod_obj = prod_map.get(s.item_name)
+            s_cogs = to_decimal(s.cogs_total)
+            if s_cogs == Decimal("0.00"):
+                u_cost = to_decimal(s.unit_cost)
+                if u_cost == Decimal("0.00") and prod_obj:
+                    u_cost = to_decimal(prod_obj.purchase_cost)
+                s_cogs = (u_cost * Decimal(qty_int)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+            if s_cogs > Decimal("0.00"):
+                revenue_with_cost_dec += s_net_rev
+
+            gross_sales_dec += s_gross
+            net_revenue_dec += s_net_rev
+            tax_collected_dec += s_tax
+            total_cogs_dec += s_cogs
+
+            s_gp = s_net_rev - s_cogs
+            day_key = (s.sold_at or "")[:10] or date.today().strftime("%Y-%m-%d")
+            if day_key not in daily_map:
+                daily_map[day_key] = {
+                    "date": day_key,
+                    "gross_sales": Decimal("0.00"),
+                    "revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "gross_profit": Decimal("0.00"),
+                    "expenses": Decimal("0.00"),
+                    "shrinkage": Decimal("0.00"),
+                }
+            daily_map[day_key]["gross_sales"] += s_gross
+            daily_map[day_key]["revenue"] += s_net_rev
+            daily_map[day_key]["cogs"] += s_cogs
+            daily_map[day_key]["gross_profit"] += s_gp
+
+            cat_name = (prod_obj.category if prod_obj and prod_obj.category else "General")
+            if cat_name not in cat_map:
+                cat_map[cat_name] = {
+                    "category": cat_name,
+                    "units_sold": 0,
+                    "revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "gross_profit": Decimal("0.00"),
+                }
+            cat_map[cat_name]["units_sold"] += qty_int
+            cat_map[cat_name]["revenue"] += s_net_rev
+            cat_map[cat_name]["cogs"] += s_cogs
+            cat_map[cat_name]["gross_profit"] += s_gp
+
+            if s.item_name not in prod_perf:
+                prod_perf[s.item_name] = {
+                    "item_name": s.item_name,
+                    "display_name": s.item_name.capitalize(),
+                    "category": cat_name,
+                    "units_sold": 0,
+                    "revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "gross_profit": Decimal("0.00"),
+                }
+            prod_perf[s.item_name]["units_sold"] += qty_int
+            prod_perf[s.item_name]["revenue"] += s_net_rev
+            prod_perf[s.item_name]["cogs"] += s_cogs
+            prod_perf[s.item_name]["gross_profit"] += s_gp
+
+        total_opex_dec = Decimal("0.00")
+        exp_cat_map = {}
+        for exp in expenses:
+            e_amt = to_decimal(exp.amount)
+            total_opex_dec += e_amt
+            ec = exp.category or "Miscellaneous"
+            if ec not in exp_cat_map:
+                exp_cat_map[ec] = {"category": ec, "amount": Decimal("0.00"), "count": 0}
+            exp_cat_map[ec]["amount"] += e_amt
+            exp_cat_map[ec]["count"] += 1
+
+            e_day = exp.expense_date or date.today().strftime("%Y-%m-%d")
+            if e_day not in daily_map:
+                daily_map[e_day] = {
+                    "date": e_day,
+                    "gross_sales": Decimal("0.00"),
+                    "revenue": Decimal("0.00"),
+                    "cogs": Decimal("0.00"),
+                    "gross_profit": Decimal("0.00"),
+                    "expenses": Decimal("0.00"),
+                    "shrinkage": Decimal("0.00"),
+                }
+            daily_map[e_day]["expenses"] += e_amt
+
+        shrinkage_loss_dec = Decimal("0.00")
+        shrinkage_units = 0
+        for m in shrink_movements:
+            lost_qty = abs(int(m.quantity_delta or 0))
+            shrinkage_units += lost_qty
+            m_cost = to_decimal(m.unit_cost)
+            if m_cost == Decimal("0.00"):
+                prod_obj = prod_map.get(m.product_name)
+                if prod_obj:
+                    m_cost = to_decimal(prod_obj.purchase_cost)
+            loss_amt = (m_cost * Decimal(lost_qty)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            shrinkage_loss_dec += loss_amt
+            m_day = m.created_at.strftime("%Y-%m-%d") if m.created_at else date.today().strftime("%Y-%m-%d")
+            if m_day in daily_map:
+                daily_map[m_day]["shrinkage"] += loss_amt
+
+        gross_profit_dec = net_revenue_dec - total_cogs_dec
+        total_operating_deductions_dec = total_opex_dec + shrinkage_loss_dec
+        net_profit_dec = gross_profit_dec - total_operating_deductions_dec
+
+        def _pct(num: Decimal, den: Decimal) -> float:
+            if den <= Decimal("0.00"):
+                return 0.0
+            return float(((num / den) * Decimal(100)).quantize(TWOPLACES, rounding=ROUND_HALF_UP))
+
+        gross_margin_pct = _pct(gross_profit_dec, net_revenue_dec)
+        net_margin_pct = _pct(net_profit_dec, net_revenue_dec)
+        cogs_coverage_pct = _pct(revenue_with_cost_dec, net_revenue_dec)
+
+        daily_trend = []
+        for day_k in sorted(daily_map.keys()):
+            d = daily_map[day_k]
+            d_net_profit = d["gross_profit"] - d["expenses"] - d["shrinkage"]
+            daily_trend.append({
+                "date": day_k,
+                "gross_sales": float(d["gross_sales"]),
+                "revenue": float(d["revenue"]),
+                "cogs": float(d["cogs"]),
+                "gross_profit": float(d["gross_profit"]),
+                "expenses": float(d["expenses"]),
+                "shrinkage": float(d["shrinkage"]),
+                "net_profit": float(d_net_profit),
+            })
+
+        category_breakdown = []
+        for c in cat_map.values():
+            category_breakdown.append({
+                "category": c["category"],
+                "units_sold": c["units_sold"],
+                "revenue": float(c["revenue"]),
+                "revenue_paise": to_paise(c["revenue"]),
+                "cogs": float(c["cogs"]),
+                "gross_profit": float(c["gross_profit"]),
+                "gross_profit_paise": to_paise(c["gross_profit"]),
+                "margin_pct": _pct(c["gross_profit"], c["revenue"]),
+            })
+        category_breakdown.sort(key=lambda x: x["gross_profit"], reverse=True)
+
+        product_profitability = []
+        for p in prod_perf.values():
+            product_profitability.append({
+                "item_name": p["item_name"],
+                "display_name": p["display_name"],
+                "category": p["category"],
+                "units_sold": p["units_sold"],
+                "revenue": float(p["revenue"]),
+                "cogs": float(p["cogs"]),
+                "gross_profit": float(p["gross_profit"]),
+                "gross_profit_paise": to_paise(p["gross_profit"]),
+                "margin_pct": _pct(p["gross_profit"], p["revenue"]),
+            })
+        product_profitability.sort(key=lambda x: x["gross_profit"], reverse=True)
+
+        expense_breakdown = []
+        for ec in exp_cat_map.values():
+            expense_breakdown.append({
+                "category": ec["category"],
+                "amount": float(ec["amount"]),
+                "amount_paise": to_paise(ec["amount"]),
+                "count": ec["count"],
+                "share_pct": _pct(ec["amount"], total_opex_dec),
+            })
+        expense_breakdown.sort(key=lambda x: x["amount"], reverse=True)
+
+        active_prods = [p for p in all_products if p.is_active == 1]
+        inv_cost_val = sum((to_decimal(p.purchase_cost) * Decimal(int(p.stock or 0)) for p in active_prods), Decimal("0.00"))
+        inv_retail_val = sum((to_decimal(p.price) * Decimal(int(p.stock or 0)) for p in active_prods), Decimal("0.00"))
+
+        return {
+            "success": True,
+            "period": {
+                "label": period_label,
+                "start_date": s_date or "All time",
+                "end_date": e_date or "Present",
+                "preset": period or "custom",
+            },
+            "statement": {
+                "gross_sales": float(gross_sales_dec),
+                "gross_sales_paise": to_paise(gross_sales_dec),
+                "tax_collected": float(tax_collected_dec),
+                "tax_collected_paise": to_paise(tax_collected_dec),
+                "net_revenue": float(net_revenue_dec),
+                "net_revenue_paise": to_paise(net_revenue_dec),
+                "cogs": float(total_cogs_dec),
+                "cogs_paise": to_paise(total_cogs_dec),
+                "gross_profit": float(gross_profit_dec),
+                "gross_profit_paise": to_paise(gross_profit_dec),
+                "gross_margin_pct": gross_margin_pct,
+                "operating_expenses": float(total_opex_dec),
+                "operating_expenses_paise": to_paise(total_opex_dec),
+                "shrinkage_loss": float(shrinkage_loss_dec),
+                "shrinkage_loss_paise": to_paise(shrinkage_loss_dec),
+                "shrinkage_units": shrinkage_units,
+                "total_expenses": float(total_operating_deductions_dec),
+                "total_expenses_paise": to_paise(total_operating_deductions_dec),
+                "net_profit": float(net_profit_dec),
+                "net_profit_paise": to_paise(net_profit_dec),
+                "net_margin_pct": net_margin_pct,
+                "orders_count": len(orders_set),
+                "units_sold": total_units_sold,
+                "cogs_coverage_pct": cogs_coverage_pct,
+            },
+            "inventory_valuation": {
+                "cost_value": float(inv_cost_val),
+                "cost_value_paise": to_paise(inv_cost_val),
+                "retail_value": float(inv_retail_val),
+                "retail_value_paise": to_paise(inv_retail_val),
+                "potential_profit": float(inv_retail_val - inv_cost_val),
+            },
+            "daily_trend": daily_trend,
+            "category_breakdown": category_breakdown,
+            "product_profitability": product_profitability,
+            "expense_breakdown": expense_breakdown,
+            "expenses": [e.to_dict() for e in expenses],
+            "expense_categories": EXPENSE_CATEGORIES,
         }
 
 
@@ -2821,6 +3365,7 @@ def write_off_expired_stock(name, qty=None, reason="Expired Stock Write-Off", re
             quantity_delta=-write_off_qty,
             quantity_after=prod.stock,
             movement_type="write_off",
+            unit_cost=to_decimal(prod.purchase_cost),
             reason=reason or "Expired Stock Write-Off",
             reference=reference or f"Batch: {prod.batch_number or 'N/A'}"
         ))
@@ -2944,6 +3489,7 @@ def create_product_batch(product_name, batch_number, quantity, expiry_date=None,
             notes=str(notes or "").strip() or None
         )
         db.add(new_batch)
+        db.flush()
 
         # Increment product stock
         prod.stock += qty_val
@@ -3125,6 +3671,7 @@ def recall_product_batch(batch_id, reason="Quality or contamination recall", act
                 quantity_delta=-recalled_units,
                 quantity_after=prod.stock,
                 movement_type="recall",
+                unit_cost=to_decimal(batch.purchase_cost or (prod.purchase_cost if prod else 0)),
                 reason=f"Batch Recall: {reason}",
                 reference=f"Batch #{batch.batch_number}"
             ))
@@ -3188,6 +3735,7 @@ def write_off_product_batch(batch_id, qty=None, reason="Expired or damaged batch
                 quantity_delta=-write_off_qty,
                 quantity_after=prod.stock,
                 movement_type="write_off",
+                unit_cost=to_decimal(batch.purchase_cost or prod.purchase_cost),
                 reason=reason or "Batch stock write-off",
                 reference=reference or f"Batch #{batch.batch_number}"
             ))
