@@ -1020,6 +1020,255 @@ class SupplierPayment(Base):
         }
 
 
+class PurchaseReturn(Base):
+    """Tracks Return-to-Vendor (Debit Note) transactions with stock reversal & AP credit notes."""
+    __tablename__ = "purchase_returns"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    return_number = Column(String(48), unique=True, nullable=False, index=True)
+    supplier_id = Column(Integer, nullable=False, index=True)
+    purchase_order_id = Column(Integer, nullable=True, index=True)
+    purchase_order_ref = Column(String(64), nullable=True)
+    product_name = Column(String(100), nullable=False, index=True)
+    batch_number = Column(String(64), nullable=True)
+    quantity = Column(Integer, nullable=False)
+    unit_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False)
+    total_return_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False)
+    settlement_mode = Column(String(32), nullable=False, default="credit_note")  # credit_note | bank_refund | cash_refund | replacement
+    credit_payment_number = Column(String(48), nullable=True)
+    reason = Column(String(255), nullable=False)
+    status = Column(String(24), nullable=False, default="completed")
+    processed_by = Column(String(100), nullable=False, default="Admin")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self, supplier_name=""):
+        uc_dec = to_decimal(self.unit_cost)
+        tot_dec = to_decimal(self.total_return_amount)
+        return {
+            "id": self.id,
+            "return_number": self.return_number,
+            "supplier_id": self.supplier_id,
+            "supplier_name": supplier_name,
+            "purchase_order_id": self.purchase_order_id,
+            "purchase_order_ref": self.purchase_order_ref or "",
+            "product_name": self.product_name,
+            "display_name": (self.product_name or "").capitalize(),
+            "batch_number": self.batch_number or "",
+            "quantity": int(self.quantity or 0),
+            "unit_cost": float(uc_dec),
+            "unit_cost_paise": to_paise(uc_dec),
+            "total_return_amount": float(tot_dec),
+            "total_return_amount_paise": to_paise(tot_dec),
+            "total_return_decimal": str(tot_dec),
+            "settlement_mode": self.settlement_mode,
+            "credit_payment_number": self.credit_payment_number or "",
+            "reason": self.reason,
+            "status": self.status,
+            "processed_by": self.processed_by or "Admin",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
+class ExpiryNotificationRule(Base):
+    """Configurable rules & schedule window for automated expiry warning notifications."""
+    __tablename__ = "expiry_notification_settings"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    is_enabled = Column(Integer, nullable=False, default=1)
+    lead_days_warning = Column(Integer, nullable=False, default=7)
+    include_expired = Column(Integer, nullable=False, default=1)
+    notify_email = Column(String(150), nullable=False, default="inventory-alerts@grocerypro.in")
+    check_interval_hours = Column(Integer, nullable=False, default=24)
+    auto_send_on_dashboard = Column(Integer, nullable=False, default=1)
+    last_checked_at = Column(DateTime, nullable=True)
+    last_dispatched_at = Column(DateTime, nullable=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "is_enabled": bool(self.is_enabled),
+            "lead_days_warning": int(self.lead_days_warning or 7),
+            "include_expired": bool(self.include_expired),
+            "notify_email": self.notify_email or "inventory-alerts@grocerypro.in",
+            "check_interval_hours": int(self.check_interval_hours or 24),
+            "auto_send_on_dashboard": bool(self.auto_send_on_dashboard),
+            "last_checked_at": self.last_checked_at.strftime("%Y-%m-%d %H:%M:%S") if self.last_checked_at else "",
+            "last_dispatched_at": self.last_dispatched_at.strftime("%Y-%m-%d %H:%M:%S") if self.last_dispatched_at else "",
+        }
+
+
+class ExpiryAlertDispatchLog(Base):
+    """Audit log of automated and manual expiry alert notifications dispatched."""
+    __tablename__ = "expiry_notification_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    dispatch_number = Column(String(48), unique=True, nullable=False, index=True)
+    recipient_email = Column(String(150), nullable=False)
+    expired_count = Column(Integer, nullable=False, default=0)
+    expiring_soon_count = Column(Integer, nullable=False, default=0)
+    at_risk_value = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    delivery_mode = Column(String(30), nullable=False, default="outbox_sandbox")
+    status = Column(String(30), nullable=False, default="simulated_outbox")
+    outbox_file = Column(String(255), nullable=True)
+    triggered_by = Column(String(40), nullable=False, default="manual")
+    summary_json = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        val_dec = to_decimal(self.at_risk_value)
+        return {
+            "id": self.id,
+            "dispatch_number": self.dispatch_number,
+            "recipient_email": self.recipient_email,
+            "expired_count": int(self.expired_count or 0),
+            "expiring_soon_count": int(self.expiring_soon_count or 0),
+            "at_risk_value": float(val_dec),
+            "at_risk_value_paise": to_paise(val_dec),
+            "delivery_mode": self.delivery_mode,
+            "status": self.status,
+            "outbox_file": self.outbox_file or "",
+            "triggered_by": self.triggered_by or "manual",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
+class StoreLocation(Base):
+    """Multi-store & warehouse location registry for inter-store stock transfers."""
+    __tablename__ = "store_locations"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    code = Column(String(32), unique=True, nullable=False, index=True)
+    name = Column(String(120), nullable=False)
+    location_type = Column(String(32), nullable=False, default="branch_store")  # primary_store | branch_store | warehouse
+    address = Column(String(255), nullable=True)
+    manager_name = Column(String(100), nullable=True)
+    phone = Column(String(30), nullable=True)
+    is_primary = Column(Integer, nullable=False, default=0)
+    is_active = Column(Integer, nullable=False, default=1)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        return {
+            "id": self.id,
+            "code": self.code,
+            "name": self.name,
+            "location_type": self.location_type,
+            "address": self.address or "",
+            "manager_name": self.manager_name or "",
+            "phone": self.phone or "",
+            "is_primary": bool(self.is_primary),
+            "is_active": bool(self.is_active),
+        }
+
+
+class StoreStockBalance(Base):
+    """Tracks SKU stock quantities held in secondary branches and regional warehouses."""
+    __tablename__ = "store_stock_balances"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    store_id = Column(Integer, nullable=False, index=True)
+    product_name = Column(String(100), nullable=False, index=True)
+    quantity = Column(Integer, nullable=False, default=0)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self, store_name="", store_code=""):
+        return {
+            "id": self.id,
+            "store_id": self.store_id,
+            "store_name": store_name,
+            "store_code": store_code,
+            "product_name": self.product_name,
+            "display_name": (self.product_name or "").capitalize(),
+            "quantity": int(self.quantity or 0),
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else "",
+        }
+
+
+class StockTransfer(Base):
+    """Inter-store and warehouse-to-store inventory transfer orders."""
+    __tablename__ = "stock_transfers"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    transfer_number = Column(String(48), unique=True, nullable=False, index=True)
+    from_store_id = Column(Integer, nullable=False, index=True)
+    to_store_id = Column(Integer, nullable=False, index=True)
+    from_store_name = Column(String(120), nullable=False)
+    to_store_name = Column(String(120), nullable=False)
+    product_name = Column(String(100), nullable=False, index=True)
+    batch_number = Column(String(64), nullable=True)
+    quantity = Column(Integer, nullable=False)
+    unit_cost = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_value = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    status = Column(String(24), nullable=False, default="in_transit")  # in_transit | completed | cancelled
+    notes = Column(String(255), nullable=True)
+    dispatched_by = Column(String(100), nullable=False, default="Admin")
+    received_by = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+    completed_at = Column(DateTime, nullable=True)
+
+    def to_dict(self):
+        uc = to_decimal(self.unit_cost)
+        tv = to_decimal(self.total_value)
+        return {
+            "id": self.id,
+            "transfer_number": self.transfer_number,
+            "from_store_id": self.from_store_id,
+            "to_store_id": self.to_store_id,
+            "from_store_name": self.from_store_name,
+            "to_store_name": self.to_store_name,
+            "product_name": self.product_name,
+            "display_name": (self.product_name or "").capitalize(),
+            "batch_number": self.batch_number or "",
+            "quantity": int(self.quantity or 0),
+            "unit_cost": float(uc),
+            "unit_cost_paise": to_paise(uc),
+            "total_value": float(tv),
+            "total_value_paise": to_paise(tv),
+            "status": self.status,
+            "notes": self.notes or "",
+            "dispatched_by": self.dispatched_by or "Admin",
+            "received_by": self.received_by or "",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+            "completed_at": self.completed_at.strftime("%Y-%m-%d %H:%M:%S") if self.completed_at else "",
+        }
+
+
+class AuditLog(Base):
+    """Unified enterprise forensic audit log across inventory, purchasing, financials, transfers, and security."""
+    __tablename__ = "audit_logs"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    audit_number = Column(String(48), unique=True, nullable=False, index=True)
+    category = Column(String(40), nullable=False, index=True)
+    action = Column(String(64), nullable=False, index=True)
+    entity_type = Column(String(50), nullable=True)
+    entity_id = Column(String(80), nullable=True)
+    summary = Column(String(255), nullable=False)
+    details_json = Column(Text, nullable=True)
+    actor = Column(String(100), nullable=False, default="System")
+    severity = Column(String(20), nullable=False, default="INFO")  # INFO | WARNING | CRITICAL
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self):
+        try:
+            details_obj = json.loads(self.details_json) if self.details_json else {}
+        except Exception:
+            details_obj = {"raw": self.details_json}
+        return {
+            "id": self.id,
+            "audit_number": self.audit_number,
+            "category": self.category,
+            "action": self.action,
+            "entity_type": self.entity_type or "",
+            "entity_id": self.entity_id or "",
+            "summary": self.summary,
+            "details": details_obj,
+            "actor": self.actor or "System",
+            "severity": self.severity or "INFO",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -1242,6 +1491,22 @@ def _migration_010_supplier_payments_and_barcodes(conn):
             pass
 
 
+def _migration_011_returns_expiry_transfer_audit(conn):
+    """Add indexes for Purchase Returns, Expiry Notifications, Inter-Store Transfers, and Advance Audit Logs."""
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS ix_purchase_returns_sup ON purchase_returns(supplier_id);",
+        "CREATE INDEX IF NOT EXISTS ix_purchase_returns_po ON purchase_returns(purchase_order_id);",
+        "CREATE INDEX IF NOT EXISTS ix_expiry_notif_logs_status ON expiry_notification_logs(status);",
+        "CREATE INDEX IF NOT EXISTS ix_store_stock_store_prod ON store_stock_balances(store_id, product_name);",
+        "CREATE INDEX IF NOT EXISTS ix_stock_transfers_status ON stock_transfers(status);",
+        "CREATE INDEX IF NOT EXISTS ix_audit_logs_cat_sev ON audit_logs(category, severity);",
+    ]:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+
+
 AVAILABLE_MIGRATIONS = [
     (1, "001_core_schema", _migration_001_core_schema),
     (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
@@ -1253,6 +1518,7 @@ AVAILABLE_MIGRATIONS = [
     (8, "008_expense_and_refund_tables", _migration_008_expense_and_refund_tables),
     (9, "009_gateway_email_export", _migration_009_gateway_email_export),
     (10, "010_supplier_payments_and_barcodes", _migration_010_supplier_payments_and_barcodes),
+    (11, "011_returns_expiry_transfer_audit", _migration_011_returns_expiry_transfer_audit),
 ]
 
 
@@ -1374,6 +1640,14 @@ def init_db():
                         stock=int(item["stock"]),
                         category=item.get("category", "General")
                     ))
+
+        # Seed default multi-store locations & expiry notification rule if absent
+        if db.query(StoreLocation).count() == 0:
+            db.add(StoreLocation(code="MAIN-STR", name="Main Flagship Store", location_type="primary_store", address="Bengaluru Central", manager_name="Store Admin", is_primary=1, is_active=1))
+            db.add(StoreLocation(code="BR-NORTH", name="North Express Branch", location_type="branch_store", address="Hebbal Annex", manager_name="Branch Lead", is_primary=0, is_active=1))
+            db.add(StoreLocation(code="WH-HUB", name="Central Cold-Chain Warehouse", location_type="warehouse", address="Peenya Logistics Park", manager_name="Warehouse Ops", is_primary=0, is_active=1))
+        if db.query(ExpiryNotificationRule).count() == 0:
+            db.add(ExpiryNotificationRule())
 
         # Check sales table
         sales_count = db.query(Sale).count()
@@ -6400,6 +6674,79 @@ def generate_excel_report_bytes(
     elif r_type == "supplier_payments":
         sheets.extend(_build_supplier_payment_sheets())
         filename = f"GroceryPro_Supplier_Payables_{today_tag}.xlsx"
+    elif r_type == "purchase_returns":
+        pr_res = get_purchase_returns(limit=300, search=search)
+        sheets.append({
+            "title": "Purchase Returns",
+            "headers": ["Return #", "Date", "Supplier", "PO Ref", "Product", "Batch", "Qty", "Unit Cost", "Total Value", "Settlement", "Credit Note Ref", "Reason", "Processed By"],
+            "rows": [
+                [
+                    r.get("return_number", ""),
+                    r.get("created_at", ""),
+                    r.get("supplier_name", ""),
+                    r.get("purchase_order_ref", ""),
+                    r.get("display_name", ""),
+                    r.get("batch_number", ""),
+                    r.get("quantity", 0),
+                    r.get("unit_cost", 0.0),
+                    r.get("total_return_amount", 0.0),
+                    r.get("settlement_mode", ""),
+                    r.get("credit_payment_number", ""),
+                    r.get("reason", ""),
+                    r.get("processed_by", ""),
+                ]
+                for r in pr_res.get("returns", [])
+            ],
+            "currency_cols": [7, 8],
+        })
+        filename = f"GroceryPro_Purchase_Returns_{today_tag}.xlsx"
+    elif r_type == "stock_transfers":
+        trf_res = get_stock_transfers(limit=300, search=search)
+        sheets.append({
+            "title": "Inter-Store Transfers",
+            "headers": ["Transfer #", "Created", "From Store", "To Store", "Product", "Batch", "Qty", "Unit Cost", "Total Value", "Status", "Dispatched By", "Received By", "Completed"],
+            "rows": [
+                [
+                    t.get("transfer_number", ""),
+                    t.get("created_at", ""),
+                    t.get("from_store_name", ""),
+                    t.get("to_store_name", ""),
+                    t.get("display_name", ""),
+                    t.get("batch_number", ""),
+                    t.get("quantity", 0),
+                    t.get("unit_cost", 0.0),
+                    t.get("total_value", 0.0),
+                    t.get("status", ""),
+                    t.get("dispatched_by", ""),
+                    t.get("received_by", ""),
+                    t.get("completed_at", ""),
+                ]
+                for t in trf_res.get("transfers", [])
+            ],
+            "currency_cols": [7, 8],
+        })
+        filename = f"GroceryPro_Stock_Transfers_{today_tag}.xlsx"
+    elif r_type == "audit_trail":
+        aud = get_advance_audit_logs(limit=400, search=search)
+        sheets.append({
+            "title": "Audit Trail",
+            "headers": ["Audit #", "Timestamp", "Severity", "Category", "Action", "Entity Type", "Entity ID", "Actor", "Summary"],
+            "rows": [
+                [
+                    a.get("audit_number", ""),
+                    a.get("created_at", ""),
+                    a.get("severity", ""),
+                    a.get("category", ""),
+                    a.get("action", ""),
+                    a.get("entity_type", ""),
+                    a.get("entity_id", ""),
+                    a.get("actor", ""),
+                    a.get("summary", ""),
+                ]
+                for a in aud.get("logs", [])
+            ],
+        })
+        filename = f"GroceryPro_Advance_Audit_Trail_{today_tag}.xlsx"
     elif r_type == "full_financial_pack":
         sheets.extend(_build_pnl_sheets()[:2])
         sheets.append(_build_product_profit_sheet())
@@ -6812,6 +7159,1028 @@ def test_physical_barcode_scan(code, keystroke_intervals_ms=None, scan_duration_
         "success": True,
         "diagnostic": diag,
     }
+
+
+# ── Unified Advance Audit Interface Engine ───────────────────────────
+def _write_audit_log(
+    db,
+    category,
+    action,
+    entity_type=None,
+    entity_id=None,
+    summary="",
+    details=None,
+    actor="System",
+    severity="INFO",
+):
+    """Persist a forensic AuditLog event within the caller's active database transaction."""
+    now_dt = datetime.now(timezone.utc)
+    aud_num = f"AUD-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(3).upper()}"
+    sev = str(severity or "INFO").strip().upper()
+    if sev not in ("INFO", "WARNING", "CRITICAL"):
+        sev = "INFO"
+    row = AuditLog(
+        audit_number=aud_num,
+        category=str(category or "system")[:40].lower(),
+        action=str(action or "EVENT")[:64].upper(),
+        entity_type=str(entity_type)[:50] if entity_type else None,
+        entity_id=str(entity_id)[:80] if entity_id else None,
+        summary=str(summary or action)[:255],
+        details_json=json.dumps(details or {}, default=str)[:4000],
+        actor=str(actor or "System")[:100],
+        severity=sev,
+    )
+    db.add(row)
+    return row
+
+
+def log_audit_event(category, action, entity_type=None, entity_id=None, summary="", details=None, actor="System", severity="INFO"):
+    """Public standalone helper for recording forensic audit events from API handlers."""
+    with get_db() as db:
+        row = _write_audit_log(
+            db,
+            category=category,
+            action=action,
+            entity_type=entity_type,
+            entity_id=entity_id,
+            summary=summary,
+            details=details,
+            actor=actor,
+            severity=severity,
+        )
+        db.flush()
+        return row.to_dict()
+
+
+def get_advance_audit_logs(
+    category=None,
+    severity=None,
+    actor=None,
+    start_date=None,
+    end_date=None,
+    search=None,
+    limit=150,
+):
+    """
+    Query unified forensic audit trail AND compute real-time cross-ledger integrity reconciliations
+    across Inventory/Batches, Sales/Invoices, PO Billing/Payments, Purchase Returns, and Transfers.
+    """
+    with get_db() as db:
+        q = db.query(AuditLog)
+        if category and str(category).strip().lower() != "all":
+            q = q.filter(AuditLog.category == str(category).strip().lower())
+        if severity and str(severity).strip().upper() != "ALL":
+            q = q.filter(AuditLog.severity == str(severity).strip().upper())
+        if actor:
+            q = q.filter(AuditLog.actor.ilike(f"%{str(actor).strip()}%"))
+        if start_date:
+            q = q.filter(AuditLog.created_at >= f"{str(start_date).strip()} 00:00:00")
+        if end_date:
+            q = q.filter(AuditLog.created_at <= f"{str(end_date).strip()} 23:59:59")
+        if search:
+            pat = f"%{str(search).strip()}%"
+            q = q.filter(
+                (AuditLog.audit_number.ilike(pat)) |
+                (AuditLog.action.ilike(pat)) |
+                (AuditLog.summary.ilike(pat)) |
+                (AuditLog.entity_id.ilike(pat)) |
+                (AuditLog.actor.ilike(pat))
+            )
+
+        rows = q.order_by(desc(AuditLog.id)).limit(min(max(int(limit or 150), 1), 500)).all()
+        logs_out = [r.to_dict() for r in rows]
+
+        # Real-time cross-ledger integrity metrics
+        active_prods = db.query(Product).filter(Product.is_active == 1).all()
+        catalog_units = sum(int(p.stock or 0) for p in active_prods)
+        active_batches = db.query(ProductBatch).filter(ProductBatch.status == "active").all()
+        batch_units = sum(int(b.quantity or 0) for b in active_batches)
+
+        movements_cnt = db.query(InventoryMovement).count()
+        returns_cnt = db.query(PurchaseReturn).count()
+        transfers_cnt = db.query(StockTransfer).count()
+        in_transit_cnt = db.query(StockTransfer).filter(StockTransfer.status == "in_transit").count()
+        expiry_dispatch_cnt = db.query(ExpiryAlertDispatchLog).count()
+
+        all_aud = db.query(AuditLog).all()
+        crit_cnt = sum(1 for a in all_aud if a.severity == "CRITICAL")
+        warn_cnt = sum(1 for a in all_aud if a.severity == "WARNING")
+
+        return {
+            "success": True,
+            "logs": logs_out,
+            "reconciliation": {
+                "catalog_active_units": catalog_units,
+                "active_batch_units": batch_units,
+                "stock_movements_total": movements_cnt,
+                "purchase_returns_total": returns_cnt,
+                "stock_transfers_total": transfers_cnt,
+                "transfers_in_transit": in_transit_cnt,
+                "expiry_notifications_sent": expiry_dispatch_cnt,
+                "audit_events_total": len(all_aud),
+                "critical_events": crit_cnt,
+                "warning_events": warn_cnt,
+            },
+        }
+
+
+# ── Purchase Return Management (Return-to-Vendor) Engine ─────────────
+RETURN_SETTLEMENT_MODES = ("credit_note", "bank_refund", "cash_refund", "replacement")
+
+
+def create_purchase_return(
+    supplier_id,
+    product_name,
+    quantity,
+    unit_cost=None,
+    purchase_order_id=None,
+    batch_number=None,
+    settlement_mode="credit_note",
+    reason="Damaged / Expired Stock Return",
+    processed_by="Admin",
+):
+    """
+    Atomically process a vendor Purchase Return (Debit Note):
+    - Validates active Supplier, Product, and sufficient primary stock
+    - Deducts Product.stock and depletes matching ProductBatch (or FEFO active batches)
+    - Logs InventoryMovement(movement_type='purchase_return')
+    - Optionally applies a 'Credit Note' offset into SupplierPayment if PO has unpaid balance
+    - Writes a forensic AuditLog event
+    """
+    try:
+        sup_id = int(supplier_id)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Valid supplier selection is required.", "status": 400}
+
+    try:
+        qty = int(quantity)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Return quantity must be a positive whole number.", "status": 400}
+    if qty <= 0:
+        return {"success": False, "message": "Return quantity must be greater than zero.", "status": 400}
+
+    clean_prod = str(product_name or "").strip().lower()
+    if not clean_prod:
+        return {"success": False, "message": "Product selection is required.", "status": 400}
+
+    clean_mode = str(settlement_mode or "credit_note").strip().lower()
+    if clean_mode not in RETURN_SETTLEMENT_MODES:
+        clean_mode = "credit_note"
+
+    clean_reason = str(reason or "Return to Vendor").strip()[:255] or "Return to Vendor"
+
+    with get_db() as db:
+        sup = db.query(Supplier).filter(Supplier.id == sup_id).first()
+        if not sup:
+            return {"success": False, "message": "Supplier not found.", "status": 404}
+
+        prod = db.query(Product).filter(Product.name == clean_prod).with_for_update().first()
+        if not prod or not prod.is_active:
+            return {"success": False, "message": f"Product '{clean_prod}' not found in active catalog.", "status": 404}
+        if int(prod.stock or 0) < qty:
+            return {"success": False, "message": f"Insufficient primary stock for return. Available: {prod.stock}, requested: {qty}.", "status": 409}
+
+        po_id = None
+        po_ref = None
+        po_remaining_due = None
+        if purchase_order_id is not None and str(purchase_order_id).strip() != "":
+            try:
+                po_id = int(purchase_order_id)
+            except (TypeError, ValueError):
+                return {"success": False, "message": "Invalid purchase_order_id.", "status": 400}
+            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).first()
+            if not po:
+                return {"success": False, "message": "Linked Purchase Order not found.", "status": 404}
+            if po.supplier_id != sup.id:
+                return {"success": False, "message": "Purchase Order belongs to a different supplier.", "status": 400}
+            po_ref = po.reference
+            po_lines = db.query(PurchaseOrderLine).filter(PurchaseOrderLine.purchase_order_id == po.id).all()
+            po_tot = sum((Decimal(int(l.ordered_qty)) * to_decimal(l.unit_cost) for l in po_lines), Decimal("0.00"))
+            po_paid = sum((to_decimal(p.amount) for p in db.query(SupplierPayment).filter(
+                SupplierPayment.purchase_order_id == po.id,
+                SupplierPayment.status == "completed",
+            ).all()), Decimal("0.00"))
+            po_remaining_due = max(Decimal("0.00"), po_tot - po_paid)
+
+        uc_dec = to_decimal(unit_cost if (unit_cost is not None and str(unit_cost).strip() != "") else prod.purchase_cost)
+        if uc_dec < Decimal("0.00"):
+            return {"success": False, "message": "Unit cost cannot be negative.", "status": 400}
+
+        total_ret_dec = (Decimal(qty) * uc_dec).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        now_dt = datetime.now(timezone.utc)
+        pr_num = f"PRTN-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+
+        # Deduct stock & deplete specified batch or FEFO batches
+        prod.stock -= qty
+        prod.updated_at = now_dt
+
+        rem_to_deduct = qty
+        used_batch_label = str(batch_number or "").strip() or None
+        if used_batch_label:
+            spec_b = db.query(ProductBatch).filter(
+                ProductBatch.product_name == prod.name,
+                ProductBatch.batch_number == used_batch_label,
+                ProductBatch.status == "active",
+            ).with_for_update().first()
+            if spec_b:
+                take = min(int(spec_b.quantity or 0), rem_to_deduct)
+                spec_b.quantity -= take
+                rem_to_deduct -= take
+                if spec_b.quantity <= 0:
+                    spec_b.status = "depleted"
+                spec_b.updated_at = now_dt
+
+        if rem_to_deduct > 0:
+            active_batches = db.query(ProductBatch).filter(
+                ProductBatch.product_name == prod.name,
+                ProductBatch.status == "active",
+                ProductBatch.quantity > 0,
+            ).with_for_update().all()
+            active_batches.sort(key=lambda b: (b.expiry_date or "9999-12-31", b.id))
+            for b in active_batches:
+                if rem_to_deduct <= 0:
+                    break
+                take = min(int(b.quantity or 0), rem_to_deduct)
+                b.quantity -= take
+                rem_to_deduct -= take
+                if not used_batch_label:
+                    used_batch_label = b.batch_number
+                if b.quantity <= 0:
+                    b.status = "depleted"
+                b.updated_at = now_dt
+
+        _sync_product_active_batch(db, prod)
+
+        db.add(InventoryMovement(
+            product_name=prod.name,
+            quantity_delta=-qty,
+            quantity_after=prod.stock,
+            movement_type="purchase_return",
+            unit_cost=uc_dec,
+            reason=f"Vendor Return to {sup.name}: {clean_reason}",
+            reference=pr_num,
+        ))
+
+        credit_pay_num = None
+        if clean_mode == "credit_note" and total_ret_dec > Decimal("0.00"):
+            credit_amt = total_ret_dec if po_remaining_due is None else min(total_ret_dec, po_remaining_due)
+            if credit_amt > Decimal("0.00"):
+                credit_pay_num = f"SPAY-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+                db.add(SupplierPayment(
+                    payment_number=credit_pay_num,
+                    supplier_id=sup.id,
+                    purchase_order_id=po_id,
+                    purchase_order_ref=po_ref,
+                    amount=credit_amt,
+                    payment_method="Credit Note",
+                    payment_reference=pr_num,
+                    payment_date=date.today().strftime("%Y-%m-%d"),
+                    status="completed",
+                    notes=f"Auto Credit Note from Purchase Return {pr_num}",
+                    recorded_by=str(processed_by or "Admin")[:100],
+                ))
+
+        ret_row = PurchaseReturn(
+            return_number=pr_num,
+            supplier_id=sup.id,
+            purchase_order_id=po_id,
+            purchase_order_ref=po_ref,
+            product_name=prod.name,
+            batch_number=used_batch_label,
+            quantity=qty,
+            unit_cost=uc_dec,
+            total_return_amount=total_ret_dec,
+            settlement_mode=clean_mode,
+            credit_payment_number=credit_pay_num,
+            reason=clean_reason,
+            status="completed",
+            processed_by=str(processed_by or "Admin")[:100],
+        )
+        db.add(ret_row)
+
+        _write_audit_log(
+            db,
+            category="purchasing",
+            action="PURCHASE_RETURN_CREATED",
+            entity_type="purchase_return",
+            entity_id=pr_num,
+            summary=f"Returned {qty} × {prod.name.capitalize()} to {sup.name} (₹{float(total_ret_dec):.2f}, {clean_mode})",
+            details={"supplier": sup.name, "product": prod.name, "qty": qty, "amount_paise": to_paise(total_ret_dec), "credit_note": credit_pay_num},
+            actor=processed_by,
+            severity="WARNING",
+        )
+        db.flush()
+
+        return {
+            "success": True,
+            "message": f"Purchase return {pr_num} processed: {qty} × {prod.name.capitalize()} returned to {sup.name} (₹{float(total_ret_dec):.2f}).",
+            "purchase_return": ret_row.to_dict(supplier_name=sup.name),
+            "product": prod.to_dict(),
+        }
+
+
+def get_purchase_returns(supplier_id=None, search=None, limit=100):
+    """Retrieve Vendor Purchase Return ledger and aggregate debit note summary."""
+    with get_db() as db:
+        suppliers = {s.id: s.name for s in db.query(Supplier).all()}
+        q = db.query(PurchaseReturn)
+        if supplier_id:
+            try:
+                q = q.filter(PurchaseReturn.supplier_id == int(supplier_id))
+            except (TypeError, ValueError):
+                pass
+        if search:
+            pat = f"%{str(search).strip()}%"
+            q = q.filter(
+                (PurchaseReturn.return_number.ilike(pat)) |
+                (PurchaseReturn.product_name.ilike(pat)) |
+                (PurchaseReturn.purchase_order_ref.ilike(pat)) |
+                (PurchaseReturn.reason.ilike(pat))
+            )
+        rows = q.order_by(desc(PurchaseReturn.id)).limit(min(max(int(limit or 100), 1), 400)).all()
+        items = [r.to_dict(supplier_name=suppliers.get(r.supplier_id, "Unknown")) for r in rows]
+
+        tot_val = sum((to_decimal(r["total_return_amount"]) for r in items), Decimal("0.00"))
+        tot_units = sum(int(r["quantity"] or 0) for r in items)
+        return {
+            "success": True,
+            "returns": items,
+            "settlement_modes": list(RETURN_SETTLEMENT_MODES),
+            "summary": {
+                "returns_count": len(items),
+                "total_units_returned": tot_units,
+                "total_return_value": float(tot_val),
+                "total_return_value_paise": to_paise(tot_val),
+            },
+        }
+
+
+# ── Automated Expiry Notification Engine ─────────────────────────────
+def _ensure_expiry_rule(db):
+    rule = db.query(ExpiryNotificationRule).first()
+    if not rule:
+        rule = ExpiryNotificationRule()
+        db.add(rule)
+        db.flush()
+    return rule
+
+
+def get_expiry_notification_config():
+    """Fetch automated expiry alert rule settings."""
+    with get_db() as db:
+        rule = _ensure_expiry_rule(db)
+        return {"success": True, "config": rule.to_dict()}
+
+
+def update_expiry_notification_config(data, actor="Admin"):
+    """Update automated expiry notification thresholds, recipient email, and frequency."""
+    with get_db() as db:
+        rule = _ensure_expiry_rule(db)
+        if "is_enabled" in data:
+            rule.is_enabled = 1 if data["is_enabled"] else 0
+        if "lead_days_warning" in data and str(data["lead_days_warning"]).strip() != "":
+            days = int(data["lead_days_warning"])
+            if not (1 <= days <= 90):
+                return {"success": False, "message": "lead_days_warning must be between 1 and 90 days.", "status": 400}
+            rule.lead_days_warning = days
+        if "include_expired" in data:
+            rule.include_expired = 1 if data["include_expired"] else 0
+        if "auto_send_on_dashboard" in data:
+            rule.auto_send_on_dashboard = 1 if data["auto_send_on_dashboard"] else 0
+        if "check_interval_hours" in data and str(data["check_interval_hours"]).strip() != "":
+            hrs = int(data["check_interval_hours"])
+            if not (1 <= hrs <= 168):
+                return {"success": False, "message": "check_interval_hours must be between 1 and 168 hours.", "status": 400}
+            rule.check_interval_hours = hrs
+        if "notify_email" in data:
+            em = str(data.get("notify_email") or "").strip()
+            if not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", em):
+                return {"success": False, "message": "Valid alert recipient email address is required.", "status": 400}
+            rule.notify_email = em[:150]
+        rule.updated_at = datetime.now(timezone.utc)
+        _write_audit_log(
+            db,
+            category="expiry",
+            action="EXPIRY_RULE_UPDATED",
+            entity_type="expiry_rule",
+            entity_id=str(rule.id),
+            summary=f"Expiry notification rule updated (lead={rule.lead_days_warning}d -> {rule.notify_email})",
+            actor=actor,
+            severity="INFO",
+        )
+        db.flush()
+        return {"success": True, "message": "Automated expiry alert settings saved.", "config": rule.to_dict()}
+
+
+def _render_expiry_digest_html(alerts_data, store_name, lead_days):
+    rows_html = ""
+    for a in alerts_data.get("alerts", []):
+        st = a.get("status", "EXPIRING_SOON")
+        badge_bg = "#fee2e2" if st == "EXPIRED" else "#fef3c7"
+        badge_fg = "#b91c1c" if st == "EXPIRED" else "#b45309"
+        rows_html += (
+            f"<tr>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;font-weight:700;'>{a.get('display_name', '')}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;font-family:monospace;'>{a.get('batch_number') or a.get('sku', '')}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;'>{a.get('expiry_date', '')}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;'><span style='background:{badge_bg};color:{badge_fg};padding:2px 8px;border-radius:99px;font-size:11px;font-weight:700;'>{a.get('status_label', st)}</span></td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;'>{a.get('stock', 0)}</td>"
+            f"<td style='padding:8px;border-bottom:1px solid #e5e7eb;text-align:right;font-weight:700;'>₹{float(a.get('inventory_value', 0.0)):,.2f}</td>"
+            f"</tr>"
+        )
+    if not rows_html:
+        rows_html = "<tr><td colspan='6' style='padding:16px;text-align:center;color:#15803d;'>All perishable inventory is fresh!</td></tr>"
+
+    return f"""<!DOCTYPE html>
+<html>
+<head><meta charset="utf-8"><title>Automated Expiry Alert Digest</title></head>
+<body style="font-family:Arial,Helvetica,sans-serif;background:#f8fafc;padding:20px;color:#0f172a;">
+  <div style="max-width:700px;margin:0 auto;background:#fff;border-radius:12px;border:1px solid #e2e8f0;overflow:hidden;">
+    <div style="background:#7f1d1d;color:#fff;padding:18px 24px;">
+      <div style="font-size:18px;font-weight:700;">{store_name} — Automated Expiry Risk Alert</div>
+      <div style="font-size:12px;opacity:0.9;margin-top:4px;">Threshold: ≤ {lead_days} days remaining · Generated {date.today().strftime('%Y-%m-%d')}</div>
+    </div>
+    <div style="padding:20px 24px;">
+      <p style="margin:0 0 14px;font-size:13px;">
+        <strong>{alerts_data.get('expired_count', 0)} Expired</strong> &bull;
+        <strong>{alerts_data.get('expiring_soon_count', 0)} Expiring Soon</strong> &bull;
+        Total At-Risk Value: <strong>₹{float(alerts_data.get('total_at_risk_value', 0.0)):,.2f}</strong>
+      </p>
+      <table style="width:100%;border-collapse:collapse;font-size:12.5px;">
+        <thead>
+          <tr style="background:#f1f5f9;text-align:left;">
+            <th style="padding:8px;border-bottom:2px solid #cbd5e1;">Product</th>
+            <th style="padding:8px;border-bottom:2px solid #cbd5e1;">Batch / SKU</th>
+            <th style="padding:8px;border-bottom:2px solid #cbd5e1;">Expiry Date</th>
+            <th style="padding:8px;border-bottom:2px solid #cbd5e1;">Status</th>
+            <th style="padding:8px;border-bottom:2px solid #cbd5e1;text-align:right;">Stock</th>
+            <th style="padding:8px;border-bottom:2px solid #cbd5e1;text-align:right;">At-Risk Value</th>
+          </tr>
+        </thead>
+        <tbody>{rows_html}</tbody>
+      </table>
+    </div>
+  </div>
+</body>
+</html>"""
+
+
+def evaluate_and_dispatch_expiry_notifications(triggered_by="manual", force_send=False, recipient_override=None, actor="System"):
+    """
+    Evaluate expiring/expired stock against ExpiryNotificationRule and automatically
+    dispatch an HTML + .html attached digest via SMTP or local Outbox (.eml).
+    """
+    os.makedirs(OUTBOX_DIR, exist_ok=True)
+    with get_db() as db:
+        rule = _ensure_expiry_rule(db)
+        now_dt = datetime.now(timezone.utc)
+        rule.last_checked_at = now_dt
+
+        if not rule.is_enabled and not force_send:
+            return {"success": True, "skipped": True, "reason": "Automated expiry notifications disabled.", "config": rule.to_dict()}
+
+        if not force_send and rule.last_dispatched_at:
+            last_disp = rule.last_dispatched_at
+            if last_disp.tzinfo is None:
+                last_disp = last_disp.replace(tzinfo=timezone.utc)
+            elapsed_hrs = (now_dt - last_disp).total_seconds() / 3600.0
+            if elapsed_hrs < float(rule.check_interval_hours or 24):
+                return {"success": True, "skipped": True, "reason": "Cooldown window active.", "config": rule.to_dict()}
+
+        lead_days = int(rule.lead_days_warning or 7)
+        target_email = str(recipient_override or rule.notify_email or "").strip()
+
+    alerts_data = get_expiry_alerts(days_threshold=lead_days)
+    exp_cnt = int(alerts_data.get("expired_count", 0))
+    soon_cnt = int(alerts_data.get("expiring_soon_count", 0))
+    at_risk_dec = to_decimal(alerts_data.get("total_at_risk_value", 0.0))
+
+    with get_db() as db:
+        rule = _ensure_expiry_rule(db)
+        email_cfg = _ensure_email_config(db)
+        gst_cfg = db.query(GSTConfig).first()
+        store_name = (gst_cfg.store_name if gst_cfg and gst_cfg.store_name else "GroceryPro Enterprise")
+        now_dt = datetime.now(timezone.utc)
+        disp_num = f"EXPD-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+
+        if not rule.include_expired:
+            soon_only = [a for a in alerts_data.get("alerts", []) if not a.get("is_expired")]
+            filtered_count = len(soon_only)
+        else:
+            soon_only = alerts_data.get("alerts", [])
+            filtered_count = len(soon_only)
+
+        if filtered_count == 0 and not force_send:
+            log_entry = ExpiryAlertDispatchLog(
+                dispatch_number=disp_num,
+                recipient_email=target_email,
+                expired_count=0,
+                expiring_soon_count=0,
+                at_risk_value=Decimal("0.00"),
+                delivery_mode=email_cfg.delivery_mode,
+                status="no_alerts",
+                triggered_by=str(triggered_by)[:40],
+                summary_json=json.dumps({"total": 0}),
+            )
+            db.add(log_entry)
+            db.flush()
+            return {"success": True, "dispatched": False, "message": "No expiring or expired items found.", "log": log_entry.to_dict(), "alerts": alerts_data}
+
+        if not target_email or not re.match(r"^[^@\s]+@[^@\s]+\.[^@\s]+$", target_email):
+            return {"success": False, "message": "Valid alert recipient email is required.", "status": 400}
+
+        subject = f"[Expiry Alert] {exp_cnt} Expired, {soon_cnt} Expiring (≤{lead_days}d) — {store_name}"[:240]
+        digest_html = _render_expiry_digest_html(alerts_data, store_name, lead_days)
+        plain_body = (
+            f"{store_name} — Automated Expiry Risk Digest\n"
+            f"Expired: {exp_cnt} | Expiring Soon (<= {lead_days}d): {soon_cnt}\n"
+            f"At-Risk Retail Value: ₹{float(at_risk_dec):.2f}\n"
+        )
+
+        msg_id = f"<{disp_num}@grocerypro.local>"
+        msg = EmailMessage()
+        msg["Subject"] = subject
+        msg["From"] = f"{email_cfg.from_name} <{email_cfg.from_email}>"
+        msg["To"] = target_email
+        msg["Message-ID"] = msg_id
+        msg.set_content(plain_body)
+        msg.add_alternative(digest_html, subtype="html")
+        msg.add_attachment(digest_html.encode("utf-8"), maintype="text", subtype="html", filename=f"{disp_num}_Expiry_Digest.html")
+
+        status_val = "simulated_outbox"
+        outbox_rel = ""
+        err_msg = None
+        if email_cfg.delivery_mode == "smtp":
+            try:
+                if email_cfg.use_ssl:
+                    ctx = ssl.create_default_context()
+                    with smtplib.SMTP_SSL(email_cfg.smtp_host, int(email_cfg.smtp_port or 465), timeout=12, context=ctx) as s:
+                        if email_cfg.smtp_username and email_cfg.smtp_password:
+                            s.login(email_cfg.smtp_username, email_cfg.smtp_password)
+                        s.send_message(msg)
+                else:
+                    with smtplib.SMTP(email_cfg.smtp_host, int(email_cfg.smtp_port or 587), timeout=12) as s:
+                        if email_cfg.use_tls:
+                            s.starttls(context=ssl.create_default_context())
+                        if email_cfg.smtp_username and email_cfg.smtp_password:
+                            s.login(email_cfg.smtp_username, email_cfg.smtp_password)
+                        s.send_message(msg)
+                status_val = "sent"
+            except Exception as exc:
+                status_val = "failed"
+                err_msg = str(exc)[:400]
+        else:
+            eml_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", f"{now_dt.strftime('%Y%m%d_%H%M%S')}_{disp_num}.eml")
+            with open(os.path.join(OUTBOX_DIR, eml_name), "wb") as f:
+                f.write(msg.as_bytes())
+            outbox_rel = f"data/outbox/{eml_name}"
+            status_val = "simulated_outbox"
+
+        rule.last_dispatched_at = now_dt
+        log_entry = ExpiryAlertDispatchLog(
+            dispatch_number=disp_num,
+            recipient_email=target_email,
+            expired_count=exp_cnt,
+            expiring_soon_count=soon_cnt,
+            at_risk_value=at_risk_dec,
+            delivery_mode=email_cfg.delivery_mode,
+            status=status_val,
+            outbox_file=outbox_rel or None,
+            triggered_by=str(triggered_by)[:40],
+            summary_json=json.dumps({"expired_count": exp_cnt, "expiring_soon_count": soon_cnt, "error": err_msg}),
+        )
+        db.add(log_entry)
+        db.add(EmailDeliveryLog(
+            invoice_number=disp_num,
+            recipient_email=target_email,
+            subject=subject,
+            delivery_mode=email_cfg.delivery_mode,
+            status=status_val,
+            outbox_file=outbox_rel or None,
+            message_id=msg_id,
+            triggered_by=f"expiry_{triggered_by}"[:40],
+            error_message=err_msg,
+        ))
+        _write_audit_log(
+            db,
+            category="expiry",
+            action="EXPIRY_ALERT_DISPATCHED",
+            entity_type="expiry_digest",
+            entity_id=disp_num,
+            summary=f"Dispatched expiry alert ({exp_cnt} expired, {soon_cnt} expiring soon) to {target_email}",
+            details={"expired": exp_cnt, "expiring_soon": soon_cnt, "at_risk_paise": to_paise(at_risk_dec), "status": status_val},
+            actor=actor,
+            severity="CRITICAL" if exp_cnt > 0 else "WARNING",
+        )
+        db.flush()
+        if status_val == "failed":
+            return {"success": False, "message": f"Expiry SMTP alert failed: {err_msg}", "log": log_entry.to_dict(), "status": 502}
+        return {
+            "success": True,
+            "dispatched": True,
+            "message": f"Expiry notification {disp_num} dispatched to {target_email} ({status_val}).",
+            "log": log_entry.to_dict(),
+            "alerts": alerts_data,
+        }
+
+
+def get_expiry_notification_logs(limit=50):
+    with get_db() as db:
+        rows = db.query(ExpiryAlertDispatchLog).order_by(desc(ExpiryAlertDispatchLog.id)).limit(min(max(int(limit or 50), 1), 200)).all()
+        return {"success": True, "logs": [r.to_dict() for r in rows]}
+
+
+# ── Inter-Store Stock Transfer Engine ────────────────────────────────
+def get_store_locations():
+    """Return all active store & warehouse nodes."""
+    with get_db() as db:
+        if db.query(StoreLocation).count() == 0:
+            db.add(StoreLocation(code="MAIN-STR", name="Main Flagship Store", location_type="primary_store", address="Bengaluru Central", is_primary=1, is_active=1))
+            db.add(StoreLocation(code="BR-NORTH", name="North Express Branch", location_type="branch_store", address="Hebbal Annex", is_primary=0, is_active=1))
+            db.add(StoreLocation(code="WH-HUB", name="Central Cold-Chain Warehouse", location_type="warehouse", address="Peenya Logistics Park", is_primary=0, is_active=1))
+            db.flush()
+        rows = db.query(StoreLocation).filter(StoreLocation.is_active == 1).order_by(desc(StoreLocation.is_primary), StoreLocation.id.asc()).all()
+        return [r.to_dict() for r in rows]
+
+
+def create_store_location(data, actor="Admin"):
+    """Register a new branch store or regional warehouse node."""
+    code = str((data or {}).get("code") or "").strip().upper()
+    name = str((data or {}).get("name") or "").strip()
+    loc_type = str((data or {}).get("location_type") or "branch_store").strip().lower()
+    if not code or not name:
+        return {"success": False, "message": "Store code and name are required.", "status": 400}
+    if loc_type not in ("branch_store", "warehouse", "primary_store"):
+        loc_type = "branch_store"
+    with get_db() as db:
+        if db.query(StoreLocation).filter(func.lower(StoreLocation.code) == code.lower()).first():
+            return {"success": False, "message": f"Store code '{code}' already exists.", "status": 400}
+        node = StoreLocation(
+            code=code[:32],
+            name=name[:120],
+            location_type=loc_type,
+            address=str((data or {}).get("address") or "").strip()[:255] or None,
+            manager_name=str((data or {}).get("manager_name") or "").strip()[:100] or None,
+            phone=str((data or {}).get("phone") or "").strip()[:30] or None,
+            is_primary=0,
+            is_active=1,
+        )
+        db.add(node)
+        _write_audit_log(
+            db,
+            category="transfers",
+            action="STORE_LOCATION_CREATED",
+            entity_type="store",
+            entity_id=code,
+            summary=f"Added {loc_type}: {name} ({code})",
+            actor=actor,
+        )
+        db.flush()
+        return {"success": True, "message": f"Store '{name}' added.", "store": node.to_dict()}
+
+
+def _adjust_branch_balance(db, store_id, product_name, delta_qty):
+    bal = db.query(StoreStockBalance).filter(
+        StoreStockBalance.store_id == store_id,
+        StoreStockBalance.product_name == product_name,
+    ).with_for_update().first()
+    if not bal:
+        bal = StoreStockBalance(store_id=store_id, product_name=product_name, quantity=0)
+        db.add(bal)
+        db.flush()
+    bal.quantity = max(0, int(bal.quantity or 0) + int(delta_qty))
+    bal.updated_at = datetime.now(timezone.utc)
+    return bal
+
+
+def dispatch_stock_transfer(
+    from_store_id,
+    to_store_id,
+    product_name,
+    quantity,
+    batch_number=None,
+    notes="",
+    dispatched_by="Admin",
+    immediate_complete=False,
+):
+    """
+    Create and dispatch an inter-store / warehouse-to-store inventory transfer:
+    - Reserves/deducts stock at source (Primary Store or Branch Balance) immediately upon dispatch
+    - Places transfer into 'in_transit' (or 'completed' directly when immediate_complete=True)
+    - Records InventoryMovement & AuditLog telemetry
+    """
+    try:
+        src_id = int(from_store_id)
+        dst_id = int(to_store_id)
+        qty = int(quantity)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Valid source store, destination store, and quantity are required.", "status": 400}
+
+    if src_id == dst_id:
+        return {"success": False, "message": "Source and destination store must be different.", "status": 400}
+    if qty <= 0:
+        return {"success": False, "message": "Transfer quantity must be greater than zero.", "status": 400}
+
+    clean_prod = str(product_name or "").strip().lower()
+    if not clean_prod:
+        return {"success": False, "message": "Product selection is required.", "status": 400}
+
+    with get_db() as db:
+        src = db.query(StoreLocation).filter(StoreLocation.id == src_id, StoreLocation.is_active == 1).first()
+        dst = db.query(StoreLocation).filter(StoreLocation.id == dst_id, StoreLocation.is_active == 1).first()
+        if not src or not dst:
+            return {"success": False, "message": "Active source and destination stores are required.", "status": 404}
+
+        prod = db.query(Product).filter(Product.name == clean_prod, Product.is_active == 1).with_for_update().first()
+        if not prod:
+            return {"success": False, "message": f"Product '{clean_prod}' not found.", "status": 404}
+
+        now_dt = datetime.now(timezone.utc)
+        trf_num = f"STRF-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+        uc_dec = to_decimal(prod.purchase_cost)
+        tot_val = (Decimal(qty) * uc_dec).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        used_batch = str(batch_number or "").strip() or (prod.batch_number or "")
+
+        # Deduct source stock
+        if src.is_primary:
+            if int(prod.stock or 0) < qty:
+                return {"success": False, "message": f"Insufficient primary store stock for {prod.name}. Available: {prod.stock}.", "status": 409}
+            prod.stock -= qty
+            prod.updated_at = now_dt
+            rem = qty
+            batches = db.query(ProductBatch).filter(
+                ProductBatch.product_name == prod.name,
+                ProductBatch.status == "active",
+                ProductBatch.quantity > 0,
+            ).with_for_update().all()
+            batches.sort(key=lambda b: (0 if used_batch and b.batch_number == used_batch else 1, b.expiry_date or "9999-12-31", b.id))
+            for b in batches:
+                if rem <= 0:
+                    break
+                take = min(int(b.quantity or 0), rem)
+                b.quantity -= take
+                rem -= take
+                if b.quantity <= 0:
+                    b.status = "depleted"
+                b.updated_at = now_dt
+            _sync_product_active_batch(db, prod)
+            db.add(InventoryMovement(
+                product_name=prod.name,
+                quantity_delta=-qty,
+                quantity_after=prod.stock,
+                movement_type="transfer_out",
+                unit_cost=uc_dec,
+                reason=f"Inter-store transfer to {dst.name}",
+                reference=trf_num,
+            ))
+        elif src.location_type == "branch_store":
+            bal = db.query(StoreStockBalance).filter(
+                StoreStockBalance.store_id == src.id,
+                StoreStockBalance.product_name == prod.name,
+            ).with_for_update().first()
+            if not bal or int(bal.quantity or 0) < qty:
+                avail = int(bal.quantity or 0) if bal else 0
+                return {"success": False, "message": f"Insufficient stock at {src.name}. Available: {avail}.", "status": 409}
+            bal.quantity -= qty
+            bal.updated_at = now_dt
+        else:
+            # Warehouse hub: deduct if balance exists, or replenish outbound cleanly
+            bal = db.query(StoreStockBalance).filter(
+                StoreStockBalance.store_id == src.id,
+                StoreStockBalance.product_name == prod.name,
+            ).with_for_update().first()
+            if bal and int(bal.quantity or 0) >= qty:
+                bal.quantity -= qty
+                bal.updated_at = now_dt
+
+        trf = StockTransfer(
+            transfer_number=trf_num,
+            from_store_id=src.id,
+            to_store_id=dst.id,
+            from_store_name=src.name,
+            to_store_name=dst.name,
+            product_name=prod.name,
+            batch_number=used_batch or None,
+            quantity=qty,
+            unit_cost=uc_dec,
+            total_value=tot_val,
+            status="completed" if immediate_complete else "in_transit",
+            notes=str(notes or "").strip()[:255] or None,
+            dispatched_by=str(dispatched_by or "Admin")[:100],
+            received_by=str(dispatched_by or "Admin")[:100] if immediate_complete else None,
+            completed_at=now_dt if immediate_complete else None,
+        )
+        db.add(trf)
+
+        if immediate_complete:
+            if dst.is_primary:
+                prod.stock += qty
+                prod.updated_at = now_dt
+                db.add(ProductBatch(
+                    product_name=prod.name,
+                    batch_number=used_batch or f"TRF-{trf_num}",
+                    quantity=qty,
+                    initial_quantity=qty,
+                    purchase_cost=uc_dec,
+                    expiry_date=prod.expiry_date,
+                    supplier_name=src.name,
+                    status="active",
+                    notes=f"Inbound transfer from {src.name}",
+                ))
+                _sync_product_active_batch(db, prod)
+                db.add(InventoryMovement(
+                    product_name=prod.name,
+                    quantity_delta=qty,
+                    quantity_after=prod.stock,
+                    movement_type="transfer_in",
+                    unit_cost=uc_dec,
+                    reason=f"Inbound transfer from {src.name}",
+                    reference=trf_num,
+                ))
+            else:
+                _adjust_branch_balance(db, dst.id, prod.name, qty)
+
+        _write_audit_log(
+            db,
+            category="transfers",
+            action="STOCK_TRANSFER_DISPATCHED",
+            entity_type="stock_transfer",
+            entity_id=trf_num,
+            summary=f"Transfer {trf_num}: {qty} × {prod.name.capitalize()} ({src.name} -> {dst.name}) [{trf.status}]",
+            details={"from": src.code, "to": dst.code, "qty": qty, "value_paise": to_paise(tot_val)},
+            actor=dispatched_by,
+        )
+        db.flush()
+        return {
+            "success": True,
+            "message": f"Stock transfer {trf_num} ({qty} × {prod.name.capitalize()}) {trf.status.replace('_', ' ')}.",
+            "transfer": trf.to_dict(),
+        }
+
+
+def receive_stock_transfer(transfer_id, received_by="Admin"):
+    """Confirm physical receipt of an in-transit inter-store transfer and credit destination inventory."""
+    with get_db() as db:
+        trf = db.query(StockTransfer).filter(StockTransfer.id == int(transfer_id)).with_for_update().first()
+        if not trf:
+            return {"success": False, "message": "Stock transfer not found.", "status": 404}
+        if trf.status != "in_transit":
+            return {"success": False, "message": f"Transfer {trf.transfer_number} cannot be received (status: {trf.status}).", "status": 400}
+
+        dst = db.query(StoreLocation).filter(StoreLocation.id == trf.to_store_id).first()
+        now_dt = datetime.now(timezone.utc)
+        qty = int(trf.quantity or 0)
+        uc_dec = to_decimal(trf.unit_cost)
+
+        if dst and dst.is_primary:
+            prod = db.query(Product).filter(Product.name == trf.product_name).with_for_update().first()
+            if prod:
+                prod.stock += qty
+                prod.updated_at = now_dt
+                db.add(ProductBatch(
+                    product_name=prod.name,
+                    batch_number=trf.batch_number or f"TRF-{trf.transfer_number}",
+                    quantity=qty,
+                    initial_quantity=qty,
+                    purchase_cost=uc_dec,
+                    expiry_date=prod.expiry_date,
+                    supplier_name=trf.from_store_name,
+                    status="active",
+                    notes=f"Received via transfer {trf.transfer_number}",
+                ))
+                _sync_product_active_batch(db, prod)
+                db.add(InventoryMovement(
+                    product_name=prod.name,
+                    quantity_delta=qty,
+                    quantity_after=prod.stock,
+                    movement_type="transfer_in",
+                    unit_cost=uc_dec,
+                    reason=f"Received transfer {trf.transfer_number} from {trf.from_store_name}",
+                    reference=trf.transfer_number,
+                ))
+        else:
+            _adjust_branch_balance(db, trf.to_store_id, trf.product_name, qty)
+
+        trf.status = "completed"
+        trf.received_by = str(received_by or "Admin")[:100]
+        trf.completed_at = now_dt
+        _write_audit_log(
+            db,
+            category="transfers",
+            action="STOCK_TRANSFER_RECEIVED",
+            entity_type="stock_transfer",
+            entity_id=trf.transfer_number,
+            summary=f"Confirmed receipt of {trf.transfer_number}: {qty} × {trf.product_name.capitalize()} at {trf.to_store_name}",
+            actor=received_by,
+        )
+        db.flush()
+        return {"success": True, "message": f"Transfer {trf.transfer_number} received & completed.", "transfer": trf.to_dict()}
+
+
+def cancel_stock_transfer(transfer_id, actor="Admin"):
+    """Cancel an in-transit stock transfer and atomically restore stock back to source location."""
+    with get_db() as db:
+        trf = db.query(StockTransfer).filter(StockTransfer.id == int(transfer_id)).with_for_update().first()
+        if not trf:
+            return {"success": False, "message": "Stock transfer not found.", "status": 404}
+        if trf.status != "in_transit":
+            return {"success": False, "message": f"Only in-transit transfers can be cancelled (current: {trf.status}).", "status": 400}
+
+        src = db.query(StoreLocation).filter(StoreLocation.id == trf.from_store_id).first()
+        qty = int(trf.quantity or 0)
+        uc_dec = to_decimal(trf.unit_cost)
+        now_dt = datetime.now(timezone.utc)
+
+        if src and src.is_primary:
+            prod = db.query(Product).filter(Product.name == trf.product_name).with_for_update().first()
+            if prod:
+                prod.stock += qty
+                prod.updated_at = now_dt
+                db.add(ProductBatch(
+                    product_name=prod.name,
+                    batch_number=trf.batch_number or f"TRFCNL-{trf.transfer_number}",
+                    quantity=qty,
+                    initial_quantity=qty,
+                    purchase_cost=uc_dec,
+                    expiry_date=prod.expiry_date,
+                    status="active",
+                    notes=f"Restocked cancelled transfer {trf.transfer_number}",
+                ))
+                _sync_product_active_batch(db, prod)
+                db.add(InventoryMovement(
+                    product_name=prod.name,
+                    quantity_delta=qty,
+                    quantity_after=prod.stock,
+                    movement_type="transfer_cancel_restock",
+                    unit_cost=uc_dec,
+                    reason=f"Cancelled transfer {trf.transfer_number}",
+                    reference=trf.transfer_number,
+                ))
+        elif src and src.location_type == "branch_store":
+            _adjust_branch_balance(db, src.id, trf.product_name, qty)
+
+        trf.status = "cancelled"
+        trf.completed_at = now_dt
+        _write_audit_log(
+            db,
+            category="transfers",
+            action="STOCK_TRANSFER_CANCELLED",
+            entity_type="stock_transfer",
+            entity_id=trf.transfer_number,
+            summary=f"Cancelled transfer {trf.transfer_number} ({qty} × {trf.product_name.capitalize()} restored to {trf.from_store_name})",
+            actor=actor,
+            severity="WARNING",
+        )
+        db.flush()
+        return {"success": True, "message": f"Transfer {trf.transfer_number} cancelled & stock restored.", "transfer": trf.to_dict()}
+
+
+def get_stock_transfers(status=None, store_id=None, search=None, limit=100):
+    """Retrieve inter-store transfers along with multi-branch stock balances."""
+    with get_db() as db:
+        q = db.query(StockTransfer)
+        if status and str(status).strip().lower() != "all":
+            q = q.filter(StockTransfer.status == str(status).strip().lower())
+        if store_id:
+            try:
+                sid = int(store_id)
+                q = q.filter((StockTransfer.from_store_id == sid) | (StockTransfer.to_store_id == sid))
+            except (TypeError, ValueError):
+                pass
+        if search:
+            pat = f"%{str(search).strip()}%"
+            q = q.filter(
+                (StockTransfer.transfer_number.ilike(pat)) |
+                (StockTransfer.product_name.ilike(pat)) |
+                (StockTransfer.from_store_name.ilike(pat)) |
+                (StockTransfer.to_store_name.ilike(pat))
+            )
+        rows = q.order_by(desc(StockTransfer.id)).limit(min(max(int(limit or 100), 1), 300)).all()
+        transfers = [r.to_dict() for r in rows]
+
+        stores_map = {s.id: s for s in db.query(StoreLocation).all()}
+        branch_rows = db.query(StoreStockBalance).filter(StoreStockBalance.quantity > 0).order_by(StoreStockBalance.store_id.asc()).all()
+        branch_balances = [
+            b.to_dict(
+                store_name=stores_map[b.store_id].name if b.store_id in stores_map else "",
+                store_code=stores_map[b.store_id].code if b.store_id in stores_map else "",
+            )
+            for b in branch_rows
+        ]
+        tot_val = sum((to_decimal(t["total_value"]) for t in transfers if t["status"] != "cancelled"), Decimal("0.00"))
+        return {
+            "success": True,
+            "transfers": transfers,
+            "branch_balances": branch_balances,
+            "summary": {
+                "total_transfers": len(transfers),
+                "in_transit_count": sum(1 for t in transfers if t["status"] == "in_transit"),
+                "completed_count": sum(1 for t in transfers if t["status"] == "completed"),
+                "active_transfer_value": float(tot_val),
+                "active_transfer_value_paise": to_paise(tot_val),
+            },
+        }
+
 
 
 
