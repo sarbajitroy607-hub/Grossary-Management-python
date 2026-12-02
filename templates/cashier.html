@@ -1115,6 +1115,7 @@
           <button type="button" class="sim-chip" id="sim-barcode-two" title="Simulate scanning a catalog SKU">Loading catalog SKU…</button>
           <button type="button" class="sim-chip" id="sim-barcode-three" title="Simulate scanning a second catalog barcode">Loading catalog barcode…</button>
           <button type="button" class="sim-chip sim-chip-err" onclick="simulateHardwareScan('99999999')" title="Simulate invalid scan">⚠️ 99999999 (Error)</button>
+          <button type="button" class="sim-chip" onclick="openScannerTestModal()" style="background:#0f172a;color:#95f8a7;border-color:#0f172a;" title="Open Hardware Barcode Scanner Calibration & Diagnostic Test">🧪 Scanner Test</button>
         </div>
       </div>
 
@@ -1459,6 +1460,50 @@
     </div>
   </div>
 
+  <!-- Physical Hardware Barcode Scanner Diagnostic Modal -->
+  <div class="modal-overlay" id="scanner-test-modal">
+    <div class="modal" style="max-width:520px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;">
+      <button class="modal-close" onclick="closeScannerTestModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">
+        <div style="width:38px;height:38px;border-radius:10px;background:#e0f2fe;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#0284c7;font-size:22px;">qr_code_scanner</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;font-size:17px;">Physical Barcode Scanner Test Mode</div>
+          <div style="font-size:11px;color:var(--outline);">Safe Calibration Sandbox · Scans here DO NOT ring items onto the customer tape</div>
+        </div>
+      </div>
+
+      <div style="background:#f8fafc;border:1px dashed #94a3b8;border-radius:10px;padding:12px;margin-bottom:12px;">
+        <div style="font-size:11.5px;font-weight:700;color:#0f172a;margin-bottom:6px;">Pull your USB/Bluetooth scanner trigger on any barcode (or type + Enter):</div>
+        <div style="display:flex;gap:8px;">
+          <input id="scanner-diag-input" type="text" placeholder="Waiting for hardware scanner trigger..." style="flex:1;height:36px;border-radius:8px;border:1px solid #cbd5e1;padding:0 10px;font-family:monospace;font-size:13px;"/>
+          <button type="button" class="btn btn-sm btn-primary" onclick="runDiagnosticBurstDemo()">12ms Burst Demo</button>
+        </div>
+      </div>
+
+      <div id="scanner-diag-result" style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;margin-bottom:10px;background:#fff;font-size:12px;">
+        <span style="color:var(--outline);">No diagnostic scan captured yet. Scan an EAN-13 label or SKU barcode to inspect keystroke timings and check digits.</span>
+      </div>
+
+      <div style="flex:1;overflow-y:auto;border:1px solid #e2e8f0;border-radius:10px;background:#fff;">
+        <table style="width:100%;border-collapse:collapse;font-size:11.5px;">
+          <thead style="background:#f8fafc;text-align:left;">
+            <tr>
+              <th style="padding:7px 10px;border-bottom:1px solid #e2e8f0;">Scanned Code</th>
+              <th style="padding:7px 10px;border-bottom:1px solid #e2e8f0;">Format / Checksum</th>
+              <th style="padding:7px 10px;border-bottom:1px solid #e2e8f0;">Cadence</th>
+              <th style="padding:7px 10px;border-bottom:1px solid #e2e8f0;">Catalog</th>
+            </tr>
+          </thead>
+          <tbody id="scanner-diag-history">
+            <tr><td colspan="4" style="text-align:center;padding:16px;color:var(--outline);">Ready for diagnostic reads…</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
   <!-- Toast notifications -->
   <div class="toast-container" id="toast-container"></div>
 
@@ -1681,11 +1726,103 @@
       }
     }
 
-    // Hardware Barcode Scanner Global Event Listener
+    // Hardware Barcode Scanner Global Event Listener + Diagnostic Calibration Telemetry
     let scannerBuffer = "";
+    let scannerIntervals = [];
     let lastKeyTime = Date.now();
+    let scannerDiagHistory = [];
+
+    function openScannerTestModal() {
+      const m = document.getElementById('scanner-test-modal');
+      if (m) m.classList.add('open');
+      setTimeout(() => document.getElementById('scanner-diag-input')?.focus(), 60);
+    }
+
+    function closeScannerTestModal() {
+      document.getElementById('scanner-test-modal')?.classList.remove('open');
+      document.getElementById('barcode-input')?.focus();
+    }
+
+    async function submitDiagnosticScan(code, intervalsMs) {
+      const clean = String(code || '').trim();
+      if (!clean) return;
+      try {
+        const res = await fetch('/api/barcode/scanner-test', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            code: clean,
+            keystroke_intervals_ms: intervalsMs || [],
+            scan_duration_ms: (intervalsMs || []).reduce((a, b) => a + b, 0)
+          })
+        });
+        const data = await res.json();
+        const box = document.getElementById('scanner-diag-result');
+        if (!data.success || !data.diagnostic) {
+          if (box) box.innerHTML = `<span style="color:#b91c1c;font-weight:700;">Diagnostic failed: ${data.message || 'Unknown error'}</span>`;
+          playBeep(false);
+          return;
+        }
+        const d = data.diagnostic;
+        playBeep(!!d.checksum_valid);
+        const matchHtml = d.catalog_matched && d.product
+          ? `<span style="color:#15803d;font-weight:800;">✓ Matched: ${capitalize(d.product.name)} (₹${Number(d.product.price).toFixed(2)}, Stock: ${d.product.stock})</span>`
+          : `<span style="color:#b45309;font-weight:700;">Not found in active catalog</span>`;
+        const burstBadge = d.is_hardware_burst
+          ? `<span style="background:#dcfce7;color:#15803d;padding:2px 7px;border-radius:999px;font-weight:800;">HARDWARE HID BURST (${d.avg_keystroke_interval_ms}ms avg)</span>`
+          : `<span style="background:#e0f2fe;color:#0369a1;padding:2px 7px;border-radius:999px;font-weight:800;">${d.avg_keystroke_interval_ms !== null ? `MANUAL (${d.avg_keystroke_interval_ms}ms avg)` : 'DIRECT PROBE'}</span>`;
+        if (box) {
+          box.innerHTML = `
+            <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:6px;margin-bottom:6px;">
+              <strong style="font-family:monospace;font-size:14px;">${d.code}</strong>
+              ${burstBadge}
+            </div>
+            <div>Symbology: <strong>${d.symbology}</strong> · Checksum: <strong style="color:${d.checksum_valid ? '#15803d' : '#b91c1c'}">${d.checksum_status}</strong></div>
+            <div style="margin-top:4px;">Catalog Lookup: ${matchHtml}</div>
+          `;
+        }
+        scannerDiagHistory.unshift(d);
+        scannerDiagHistory = scannerDiagHistory.slice(0, 10);
+        const tbody = document.getElementById('scanner-diag-history');
+        if (tbody) {
+          tbody.innerHTML = scannerDiagHistory.map(row => `<tr>
+            <td style="padding:6px 10px;font-family:monospace;font-weight:700;">${row.code}</td>
+            <td style="padding:6px 10px;">${row.symbology} (${row.checksum_status})</td>
+            <td style="padding:6px 10px;">${row.avg_keystroke_interval_ms !== null ? row.avg_keystroke_interval_ms + 'ms' : 'Probe'}</td>
+            <td style="padding:6px 10px;">${row.catalog_matched && row.product ? capitalize(row.product.name) : '—'}</td>
+          </tr>`).join('');
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    }
+
+    function runDiagnosticBurstDemo() {
+      const sample = (allProducts && allProducts.length && (allProducts[0].barcode || allProducts[0].sku)) || '8900000000012';
+      const syntheticIntervals = Array.from({length: Math.max(1, sample.length - 1)}, () => 12);
+      const inp = document.getElementById('scanner-diag-input');
+      if (inp) inp.value = sample;
+      submitDiagnosticScan(sample, syntheticIntervals);
+    }
 
     function setupGlobalScannerListener() {
+      const diagInp = document.getElementById('scanner-diag-input');
+      if (diagInp) {
+        diagInp.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            const val = diagInp.value.trim();
+            if (val) {
+              const intervals = scannerIntervals.slice();
+              scannerBuffer = "";
+              scannerIntervals = [];
+              diagInp.value = '';
+              submitDiagnosticScan(val, intervals);
+            }
+          }
+        });
+      }
+
       window.addEventListener("keydown", (e) => {
         // Do not intercept browser hotkeys (Ctrl+R, Alt+F4, etc.)
         if (e.ctrlKey || e.altKey || e.metaKey) return;
@@ -1693,6 +1830,7 @@
         // Do not intercept when receipt modal or Z-report modal is open
         const recModal = document.getElementById('receipt-modal');
         const zModal = document.getElementById('zreport-modal');
+        const testModal = document.getElementById('scanner-test-modal');
         if ((recModal && recModal.classList.contains('open')) ||
             (zModal && zModal.classList.contains('open'))) {
           return;
@@ -1705,17 +1843,29 @@
         // Hardware scanners emulate rapid keyboard typing (< 80ms keystroke gap)
         if (diff > 80) {
           scannerBuffer = "";
+          scannerIntervals = [];
+        } else if (e.key.length === 1 && scannerBuffer.length > 0) {
+          scannerIntervals.push(diff);
         }
+
+        const isDiagOpen = !!(testModal && testModal.classList.contains('open'));
 
         if (e.key === "Enter") {
           const code = scannerBuffer.trim();
+          const capturedIntervals = scannerIntervals.slice();
           if (code.length >= 3) {
             e.preventDefault();
             e.stopPropagation();
             scannerBuffer = "";
-            scanBarcodeOrSKU(code, 1);
-            if (document.activeElement && document.activeElement.id === 'barcode-input') {
-              document.activeElement.value = '';
+            scannerIntervals = [];
+            if (isDiagOpen) {
+              if (diagInp) diagInp.value = '';
+              submitDiagnosticScan(code, capturedIntervals);
+            } else {
+              scanBarcodeOrSKU(code, 1);
+              if (document.activeElement && document.activeElement.id === 'barcode-input') {
+                document.activeElement.value = '';
+              }
             }
           }
         } else if (e.key.length === 1) {

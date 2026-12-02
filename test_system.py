@@ -1325,6 +1325,7 @@ class TestDatabaseAndAPI(unittest.TestCase):
         self.assertIn(7, versions)
         self.assertIn(8, versions)
         self.assertIn(9, versions)
+        self.assertIn(10, versions)
 
         # 2. Idempotent re-run
         run_res = database.run_migrations()
@@ -1959,6 +1960,174 @@ class TestDatabaseAndAPI(unittest.TestCase):
             for xml_name in names:
                 if xml_name.endswith(".xml") or xml_name.endswith(".rels"):
                     ET.fromstring(zf.read(xml_name))
+
+    def test_30_barcode_labels_scanner_testing_and_supplier_payments(self):
+        """
+        Verify Inventory & Purchasing Enhancements:
+        - Barcode SVG generation (EAN-13 parity & Code-128B fallback) & Printable Label Sheets (grid & thermal)
+        - Physical hardware barcode scanner calibration & diagnostics (/api/barcode/scanner-test)
+        - Supplier Payment Tracking (partial/full PO settlements, pending cheque clearance, overpayment guard,
+          Decimal/paise supplier balance rollups, & Excel payables export)
+        """
+        import io
+        import xml.etree.ElementTree as ET
+        import zipfile
+
+        uid = uuid.uuid4().hex[:6]
+
+        # 1. RBAC guards when logged out
+        self.assertEqual(self.client.get("/api/admin/supplier-payments").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/barcode/labels/html?item=rice").status_code, 403)
+        self.assertEqual(self.client.get("/api/admin/barcode/svg/rice").status_code, 403)
+        self.assertEqual(self.client.post("/api/barcode/scanner-test", json={"code": "rice"}).status_code, 403)
+
+        # Authenticate as Admin
+        self.assertEqual(self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"}).status_code, 200)
+
+        # 2. Seed test product & retrieve auto-generated EAN-13
+        item_name = f"barley_{uid}"
+        create_res = self.client.post("/api/admin/product/create", json={
+            "name": item_name,
+            "price": 125.50,
+            "purchase_cost": 90.00,
+            "stock": 25,
+            "category": "Staples",
+            "sku": f"GP-BRL-{uid.upper()}",
+        })
+        self.assertIn(create_res.status_code, (200, 201))
+        prod = database.get_product(item_name)
+        ean = prod["barcode"]
+        self.assertEqual(len(ean), 13)
+
+        # Barcode SVG endpoint (EAN-13 & Code-128)
+        svg_res = self.client.get(f"/api/admin/barcode/svg/{item_name}")
+        self.assertEqual(svg_res.status_code, 200)
+        svg_el = ET.fromstring(svg_res.data)
+        self.assertEqual(svg_el.attrib.get("data-symbology"), "EAN-13")
+
+        sku_svg_res = self.client.get(f"/api/admin/barcode/svg/LOT-{uid}")
+        self.assertEqual(sku_svg_res.status_code, 200)
+        sku_svg_el = ET.fromstring(sku_svg_res.data)
+        self.assertEqual(sku_svg_el.attrib.get("data-symbology"), "CODE-128B")
+
+        # Printable Barcode Label Sheet (grid + thermal copies count)
+        grid_res = self.client.get(f"/api/admin/barcode/labels/html?item={item_name}&copies=4&layout=grid")
+        self.assertEqual(grid_res.status_code, 200)
+        grid_html = grid_res.data.decode("utf-8")
+        self.assertEqual(grid_html.count('class="label-card"'), 4)
+        self.assertIn("125.50", grid_html)
+        self.assertIn(ean, grid_html)
+
+        therm_res = self.client.get(f"/api/admin/barcode/labels/html?item={item_name}&copies=2&layout=thermal")
+        self.assertEqual(therm_res.status_code, 200)
+        therm_html = therm_res.data.decode("utf-8")
+        self.assertEqual(therm_html.count('class="label-card"'), 2)
+        self.assertIn("Thermal 50x25mm Roll", therm_html)
+
+        # 3. Physical Barcode Scanner Calibration & Testing API
+        hw_test = self.client.post("/api/barcode/scanner-test", json={
+            "code": ean,
+            "keystroke_intervals_ms": [12, 11, 13, 10, 12, 14, 11, 12, 13, 12, 11, 12],
+            "scan_duration_ms": 141,
+        })
+        self.assertEqual(hw_test.status_code, 200)
+        diag = hw_test.get_json()["diagnostic"]
+        self.assertEqual(diag["symbology"], "EAN-13")
+        self.assertTrue(diag["checksum_valid"])
+        self.assertTrue(diag["is_hardware_burst"])
+        self.assertTrue(diag["catalog_matched"])
+        self.assertTrue(diag["ready_for_pos"])
+
+        # Corrupted check digit must flag INVALID_CHECKSUM
+        bad_digit = str((int(ean[-1]) + 1) % 10)
+        bad_ean = ean[:-1] + bad_digit
+        bad_test = self.client.post("/api/barcode/scanner-test", json={
+            "code": bad_ean,
+            "keystroke_intervals_ms": [190, 210, 185],
+        }).get_json()["diagnostic"]
+        self.assertFalse(bad_test["checksum_valid"])
+        self.assertFalse(bad_test["is_hardware_burst"])
+        self.assertIn("INVALID_CHECKSUM", bad_test["checksum_status"])
+
+        # 4. Supplier Payment Tracking (Accounts Payable)
+        sup_res = self.client.post("/api/admin/suppliers", json={
+            "name": f"Agro Grains Ltd {uid}",
+            "contact_name": "Kiran Rao",
+            "phone": "9876543210",
+            "email": f"agro_{uid}@example.com",
+        })
+        self.assertIn(sup_res.status_code, (200, 201))
+        sup_id = sup_res.get_json()["supplier"]["id"]
+
+        po_res = self.client.post("/api/admin/purchase-orders", json={
+            "supplier_id": sup_id,
+            "lines": [{"product_name": item_name, "ordered_qty": 10, "unit_cost": 150.00}],
+            "notes": "Quarterly grain restock",
+        })
+        self.assertEqual(po_res.status_code, 201)
+        po_id = po_res.get_json()["order"]["id"]
+
+        # Unpaid PO billing check
+        po_list = self.client.get("/api/admin/purchase-orders").get_json()["orders"]
+        po_row = next(o for o in po_list if o["id"] == po_id)
+        self.assertEqual(po_row["total_cost_paise"], 150000)
+        self.assertEqual(po_row["balance_due_paise"], 150000)
+        self.assertEqual(po_row["payment_status"], "unpaid")
+
+        # Partial payment via PO shortcut endpoint
+        part_pay = self.client.post(f"/api/admin/purchase-orders/{po_id}/pay", json={
+            "amount": 600.00,
+            "payment_method": "UPI",
+            "payment_reference": f"UTR{uid.upper()}001",
+        })
+        self.assertEqual(part_pay.status_code, 201)
+        self.assertTrue(part_pay.get_json()["payment"]["payment_number"].startswith("SPAY-"))
+
+        po_row_after = next(o for o in self.client.get("/api/admin/purchase-orders").get_json()["orders"] if o["id"] == po_id)
+        self.assertEqual(po_row_after["paid_amount_paise"], 60000)
+        self.assertEqual(po_row_after["balance_due_paise"], 90000)
+        self.assertEqual(po_row_after["payment_status"], "partial")
+
+        # Overpayment guard (1000.00 > remaining 900.00) must reject with 400
+        over_pay = self.client.post(f"/api/admin/purchase-orders/{po_id}/pay", json={"amount": 1000.00})
+        self.assertEqual(over_pay.status_code, 400)
+
+        # Record pending cheque for remaining 900.00, then settle -> PO becomes PAID
+        pend_pay = self.client.post("/api/admin/supplier-payments", json={
+            "supplier_id": sup_id,
+            "purchase_order_id": po_id,
+            "amount": 900.00,
+            "payment_method": "Cheque",
+            "payment_reference": f"CHQ-{uid}",
+            "status": "pending",
+        })
+        self.assertEqual(pend_pay.status_code, 201)
+        pend_id = pend_pay.get_json()["payment"]["id"]
+
+        # Pending cheque does not close PO yet
+        po_still_partial = next(o for o in self.client.get("/api/admin/purchase-orders").get_json()["orders"] if o["id"] == po_id)
+        self.assertEqual(po_still_partial["payment_status"], "partial")
+
+        # Settle cheque -> completed
+        settle_res = self.client.put(f"/api/admin/supplier-payments/{pend_id}", json={"status": "completed"})
+        self.assertEqual(settle_res.status_code, 200)
+        po_paid = next(o for o in self.client.get("/api/admin/purchase-orders").get_json()["orders"] if o["id"] == po_id)
+        self.assertEqual(po_paid["paid_amount_paise"], 150000)
+        self.assertEqual(po_paid["balance_due_paise"], 0)
+        self.assertEqual(po_paid["payment_status"], "paid")
+
+        # Supplier payable ledger & Excel payables workbook
+        sp_summary = self.client.get(f"/api/admin/supplier-payments?supplier_id={sup_id}").get_json()
+        self.assertTrue(sp_summary["success"])
+        sup_bal = next(b for b in sp_summary["supplier_balances"] if b["supplier_id"] == sup_id)
+        self.assertEqual(sup_bal["total_billed_paise"], 150000)
+        self.assertEqual(sup_bal["total_paid_paise"], 150000)
+        self.assertEqual(sup_bal["balance_due_paise"], 0)
+
+        ex_sp = self.client.get("/api/admin/export/excel?report_type=supplier_payments")
+        self.assertEqual(ex_sp.status_code, 200)
+        zf = zipfile.ZipFile(io.BytesIO(ex_sp.data))
+        self.assertGreaterEqual(len([n for n in zf.namelist() if n.startswith("xl/worksheets/sheet")]), 2)
 
 
 if __name__ == "__main__":

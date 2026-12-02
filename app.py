@@ -86,7 +86,9 @@ from database import (
     get_upi_gateway_config, update_upi_gateway_config, create_upi_payment_intent,
     verify_upi_payment, handle_upi_webhook, get_upi_transactions, get_upi_transaction_status,
     get_email_config, update_email_config, send_invoice_email, get_email_delivery_logs,
-    generate_excel_report_bytes
+    generate_excel_report_bytes,
+    SUPPLIER_PAYMENT_METHODS, record_supplier_payment, update_supplier_payment_status, get_supplier_payments,
+    get_product_barcode_svg, build_barcode_labels_html, test_physical_barcode_scan
 )
 
 app = Flask(
@@ -1396,6 +1398,122 @@ def api_send_invoice_email(identifier):
         recipient_email=data.get("recipient_email") or data.get("email"),
         triggered_by=triggered_by,
         test_mode=False,
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+# ── Supplier Payment Tracking (Accounts Payable) APIs ────────────────
+@app.route("/api/admin/supplier-payments", methods=["GET", "POST"])
+@admin_required
+def api_admin_supplier_payments():
+    if request.method == "GET":
+        res = get_supplier_payments(
+            supplier_id=request.args.get("supplier_id"),
+            purchase_order_id=request.args.get("purchase_order_id"),
+            status=request.args.get("status"),
+            search=request.args.get("search"),
+            start_date=request.args.get("start_date"),
+            end_date=request.args.get("end_date"),
+            limit=request.args.get("limit", 150),
+        )
+        return jsonify(res)
+
+    data = request.json or {}
+    actor = session.get("admin_name") or session.get("admin_email") or "Admin"
+    res = record_supplier_payment(
+        supplier_id=data.get("supplier_id"),
+        amount=data.get("amount"),
+        purchase_order_id=data.get("purchase_order_id"),
+        payment_method=data.get("payment_method", "Bank Transfer (NEFT/RTGS)"),
+        payment_reference=data.get("payment_reference", ""),
+        payment_date=data.get("payment_date"),
+        status=data.get("status", "completed"),
+        notes=data.get("notes", ""),
+        recorded_by=actor,
+    )
+    status_code = 201 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/supplier-payments/<int:payment_id>", methods=["PUT"])
+@admin_required
+def api_admin_supplier_payment_update(payment_id):
+    data = request.json or {}
+    res = update_supplier_payment_status(
+        payment_id,
+        status=data.get("status", "completed"),
+        payment_reference=data.get("payment_reference"),
+        notes=data.get("notes"),
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+@app.route("/api/admin/purchase-orders/<int:order_id>/pay", methods=["POST"])
+@admin_required
+def api_admin_po_pay(order_id):
+    """Shortcut endpoint to pay an open/received Purchase Order directly."""
+    orders = get_purchase_orders()
+    po = next((o for o in orders if o["id"] == order_id), None)
+    if not po:
+        return jsonify({"success": False, "message": "Purchase order not found."}), 404
+    data = request.json or {}
+    amt = data.get("amount", po.get("balance_due", 0))
+    actor = session.get("admin_name") or session.get("admin_email") or "Admin"
+    res = record_supplier_payment(
+        supplier_id=po["supplier_id"],
+        amount=amt,
+        purchase_order_id=order_id,
+        payment_method=data.get("payment_method", "Bank Transfer (NEFT/RTGS)"),
+        payment_reference=data.get("payment_reference", ""),
+        payment_date=data.get("payment_date"),
+        status=data.get("status", "completed"),
+        notes=data.get("notes", f"Settlement for {po['reference']}"),
+        recorded_by=actor,
+    )
+    status_code = 201 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
+
+
+# ── Barcode Label Printing & Physical Scanner Testing APIs ───────────
+@app.route("/api/admin/barcode/svg/<identifier>", methods=["GET"])
+@cashier_required
+def api_barcode_svg(identifier):
+    svg = get_product_barcode_svg(identifier)
+    if not svg:
+        return jsonify({"success": False, "message": "Unable to render barcode SVG."}), 400
+    return Response(svg, status=200, mimetype="image/svg+xml")
+
+
+@app.route("/api/admin/barcode/labels/html", methods=["GET"])
+@admin_required
+def api_admin_barcode_labels_html():
+    html_doc = build_barcode_labels_html(
+        items_spec=request.args.get("items"),
+        item_name=request.args.get("item"),
+        copies=request.args.get("copies", 1),
+        layout=request.args.get("layout", "grid"),
+        batch_number=request.args.get("batch_number"),
+        show_price=request.args.get("show_price", "1") not in ("0", "false", "no"),
+        show_batch=request.args.get("show_batch", "1") not in ("0", "false", "no"),
+        show_expiry=request.args.get("show_expiry", "1") not in ("0", "false", "no"),
+    )
+    if not html_doc:
+        return jsonify({"success": False, "message": "No matching products found for barcode labels."}), 404
+    return Response(html_doc, status=200, mimetype="text/html")
+
+
+@app.route("/api/barcode/scanner-test", methods=["POST"])
+@cashier_required
+def api_barcode_scanner_test():
+    """Verify physical USB HID / Bluetooth scanner input timings, EAN-13 checksum & catalog match."""
+    data = request.json or {}
+    res = test_physical_barcode_scan(
+        code=data.get("code", ""),
+        keystroke_intervals_ms=data.get("keystroke_intervals_ms"),
+        scan_duration_ms=data.get("scan_duration_ms"),
+        device_hint=data.get("device_hint"),
     )
     status_code = 200 if res.get("success") else res.get("status", 400)
     return jsonify(res), status_code

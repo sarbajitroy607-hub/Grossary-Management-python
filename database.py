@@ -980,6 +980,46 @@ class EmailDeliveryLog(Base):
         }
 
 
+class SupplierPayment(Base):
+    """Accounts Payable ledger tracking supplier payments against Purchase Orders and vendor accounts."""
+    __tablename__ = "supplier_payments"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    payment_number = Column(String(40), unique=True, nullable=False, index=True)
+    supplier_id = Column(Integer, nullable=False, index=True)
+    purchase_order_id = Column(Integer, nullable=True, index=True)
+    purchase_order_ref = Column(String(64), nullable=True)
+    amount = Column(Numeric(12, 2, asdecimal=True), nullable=False)
+    payment_method = Column(String(50), nullable=False, default="Bank Transfer (NEFT/RTGS)")
+    payment_reference = Column(String(120), nullable=True)
+    payment_date = Column(String(20), nullable=False)
+    status = Column(String(24), nullable=False, default="completed")  # completed | pending | cancelled
+    notes = Column(String(255), nullable=True)
+    recorded_by = Column(String(100), nullable=False, default="Admin")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+    def to_dict(self, supplier_name=""):
+        amt_dec = to_decimal(self.amount)
+        return {
+            "id": self.id,
+            "payment_number": self.payment_number,
+            "supplier_id": self.supplier_id,
+            "supplier_name": supplier_name,
+            "purchase_order_id": self.purchase_order_id,
+            "purchase_order_ref": self.purchase_order_ref or "",
+            "amount": float(amt_dec),
+            "amount_paise": to_paise(amt_dec),
+            "amount_decimal": str(amt_dec),
+            "payment_method": self.payment_method,
+            "payment_reference": self.payment_reference or "",
+            "payment_date": self.payment_date,
+            "status": self.status,
+            "notes": self.notes or "",
+            "recorded_by": self.recorded_by or "Admin",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+        }
+
+
 # ── Database Session Context Manager ─────────────────────────────────
 @contextmanager
 def get_db():
@@ -1188,6 +1228,20 @@ def _migration_009_gateway_email_export(conn):
     os.makedirs(OUTBOX_DIR, exist_ok=True)
 
 
+def _migration_010_supplier_payments_and_barcodes(conn):
+    """Add indexes for supplier_payments Accounts Payable tracking."""
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS ix_supplier_payments_supplier_id ON supplier_payments(supplier_id);",
+        "CREATE INDEX IF NOT EXISTS ix_supplier_payments_po_id ON supplier_payments(purchase_order_id);",
+        "CREATE INDEX IF NOT EXISTS ix_supplier_payments_date ON supplier_payments(payment_date);",
+        "CREATE INDEX IF NOT EXISTS ix_supplier_payments_status ON supplier_payments(status);",
+    ]:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+
+
 AVAILABLE_MIGRATIONS = [
     (1, "001_core_schema", _migration_001_core_schema),
     (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
@@ -1198,6 +1252,7 @@ AVAILABLE_MIGRATIONS = [
     (7, "007_pnl_and_expenses", _migration_007_pnl_and_expenses),
     (8, "008_expense_and_refund_tables", _migration_008_expense_and_refund_tables),
     (9, "009_gateway_email_export", _migration_009_gateway_email_export),
+    (10, "010_supplier_payments_and_barcodes", _migration_010_supplier_payments_and_barcodes),
 ]
 
 
@@ -4565,8 +4620,36 @@ def get_purchase_orders():
     with get_db() as db:
         orders = db.query(PurchaseOrder).order_by(desc(PurchaseOrder.id)).all()
         suppliers = {s.id: s.name for s in db.query(Supplier).all()}
-        return [order.to_dict(suppliers.get(order.supplier_id, "Unknown supplier"),
-                [line.to_dict() for line in db.query(PurchaseOrderLine).filter(PurchaseOrderLine.purchase_order_id == order.id).all()]) for order in orders]
+        pay_rows = db.query(SupplierPayment).filter(SupplierPayment.status == "completed").all()
+        paid_by_po = {}
+        for p in pay_rows:
+            if p.purchase_order_id:
+                paid_by_po[p.purchase_order_id] = paid_by_po.get(p.purchase_order_id, Decimal("0.00")) + to_decimal(p.amount)
+
+        out = []
+        for order in orders:
+            lines = [line.to_dict() for line in db.query(PurchaseOrderLine).filter(PurchaseOrderLine.purchase_order_id == order.id).all()]
+            d = order.to_dict(suppliers.get(order.supplier_id, "Unknown supplier"), lines)
+            po_total = sum((Decimal(int(l["ordered_qty"])) * to_decimal(l["unit_cost"]) for l in lines), Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            rec_total = sum((Decimal(int(l["received_qty"])) * to_decimal(l["unit_cost"]) for l in lines), Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            paid_dec = paid_by_po.get(order.id, Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            bal_dec = max(Decimal("0.00"), po_total - paid_dec).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            if po_total == Decimal("0.00") or paid_dec >= po_total:
+                p_status = "paid" if paid_dec > Decimal("0.00") else "unpaid"
+            elif paid_dec > Decimal("0.00"):
+                p_status = "partial"
+            else:
+                p_status = "unpaid"
+            d["total_cost"] = float(po_total)
+            d["total_cost_paise"] = to_paise(po_total)
+            d["received_cost"] = float(rec_total)
+            d["paid_amount"] = float(paid_dec)
+            d["paid_amount_paise"] = to_paise(paid_dec)
+            d["balance_due"] = float(bal_dec)
+            d["balance_due_paise"] = to_paise(bal_dec)
+            d["payment_status"] = p_status
+            out.append(d)
+        return out
 
 
 def create_purchase_order(supplier_id, lines, notes=""):
@@ -5701,7 +5784,7 @@ def update_email_config(data):
 
 def _render_invoice_email_html(inv_dict, gst_cfg_dict):
     """Build crisp branded Tax Invoice HTML suitable for email body & attachment."""
-    store_name = gst_cfg_dict.get("store_legal_name") or "GroceryPro Enterprise Pvt Ltd"
+    store_name = gst_cfg_dict.get("store_name") or "GroceryPro Enterprise Pvt Ltd"
     store_gstin = gst_cfg_dict.get("store_gstin") or "29AABCG1234F1Z5"
     store_addr = gst_cfg_dict.get("store_address") or ""
     inv_no = inv_dict.get("invoice_number", "INV-PREVIEW")
@@ -5830,7 +5913,7 @@ def send_invoice_email(invoice_identifier, recipient_email=None, triggered_by="m
             return {"success": False, "message": "Valid recipient email address is required to send invoice.", "status": 400}
 
         inv_no = inv_dict.get("invoice_number", "INV")
-        store_name = gst_cfg.get("store_legal_name") or "GroceryPro"
+        store_name = gst_cfg.get("store_name") or "GroceryPro"
         subject = (cfg.subject_template or "Tax Invoice {invoice_number} — {store_name}").format(
             invoice_number=inv_no,
             store_name=store_name,
@@ -6254,6 +6337,44 @@ def generate_excel_report_bytes(
             "percent_cols": [8],
         }
 
+    def _build_supplier_payment_sheets():
+        sp = get_supplier_payments(start_date=start_date, end_date=end_date, search=search, limit=300)
+        s1 = {
+            "title": "Supplier Payments",
+            "headers": ["Voucher #", "Date", "Supplier", "PO Reference", "Method", "Bank Ref / UTR", "Amount (INR)", "Status", "Recorded By"],
+            "rows": [
+                [
+                    p.get("payment_number", ""),
+                    p.get("payment_date", ""),
+                    p.get("supplier_name", ""),
+                    p.get("purchase_order_ref", "") or "On-Account",
+                    p.get("payment_method", ""),
+                    p.get("payment_reference", ""),
+                    p.get("amount", 0.0),
+                    p.get("status", ""),
+                    p.get("recorded_by", ""),
+                ]
+                for p in sp.get("payments", [])
+            ],
+            "currency_cols": [6],
+        }
+        s2 = {
+            "title": "Supplier Balances",
+            "headers": ["Supplier", "PO Count", "Total PO Billed", "Total Paid", "Outstanding Balance"],
+            "rows": [
+                [
+                    b.get("supplier_name", ""),
+                    b.get("po_count", 0),
+                    b.get("total_billed", 0.0),
+                    b.get("total_paid", 0.0),
+                    b.get("balance_due", 0.0),
+                ]
+                for b in sp.get("supplier_balances", [])
+            ],
+            "currency_cols": [2, 3, 4],
+        }
+        return [s1, s2]
+
     if r_type == "pnl":
         sheets.extend(_build_pnl_sheets())
         sheets.append(_build_product_profit_sheet())
@@ -6276,6 +6397,9 @@ def generate_excel_report_bytes(
     elif r_type == "inventory":
         sheets.append(_build_inventory_sheet())
         filename = f"GroceryPro_Inventory_Catalog_{today_tag}.xlsx"
+    elif r_type == "supplier_payments":
+        sheets.extend(_build_supplier_payment_sheets())
+        filename = f"GroceryPro_Supplier_Payables_{today_tag}.xlsx"
     elif r_type == "full_financial_pack":
         sheets.extend(_build_pnl_sheets()[:2])
         sheets.append(_build_product_profit_sheet())
@@ -6283,11 +6407,412 @@ def generate_excel_report_bytes(
         sheets.extend(_build_expense_sheets())
         sheets.append(_build_refunds_sheet())
         sheets.extend(_build_gst_sheets()[:2])
+        sheets.append(_build_supplier_payment_sheets()[1])
         filename = f"GroceryPro_Complete_Financial_Pack_{today_tag}.xlsx"
     else:
         return None, None
 
     return build_xlsx_workbook(sheets), filename
+
+
+# ── Supplier Payment Tracking (Accounts Payable) Engine ──────────────
+SUPPLIER_PAYMENT_METHODS = (
+    "Bank Transfer (NEFT/RTGS)",
+    "UPI",
+    "Cheque",
+    "Cash",
+    "Card",
+    "Credit Note",
+)
+
+
+def record_supplier_payment(
+    supplier_id,
+    amount,
+    purchase_order_id=None,
+    payment_method="Bank Transfer (NEFT/RTGS)",
+    payment_reference="",
+    payment_date=None,
+    status="completed",
+    notes="",
+    recorded_by="Admin",
+):
+    """Record a vendor payment (partial, full PO settlement, or on-account remittance) in Decimal/paise."""
+    try:
+        sup_id = int(supplier_id)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Valid supplier selection is required.", "status": 400}
+
+    amt_dec = to_decimal(amount)
+    if amt_dec <= Decimal("0.00"):
+        return {"success": False, "message": "Payment amount must be greater than ₹0.00.", "status": 400}
+
+    clean_status = str(status or "completed").strip().lower()
+    if clean_status not in ("completed", "pending"):
+        clean_status = "completed"
+
+    clean_method = str(payment_method or "Bank Transfer (NEFT/RTGS)").strip()
+    if clean_method not in SUPPLIER_PAYMENT_METHODS:
+        clean_method = "Bank Transfer (NEFT/RTGS)"
+
+    p_date = str(payment_date or date.today().strftime("%Y-%m-%d")).strip()
+    try:
+        datetime.strptime(p_date, "%Y-%m-%d")
+    except ValueError:
+        return {"success": False, "message": "Invalid payment_date format (expected YYYY-MM-DD).", "status": 400}
+
+    with get_db() as db:
+        sup = db.query(Supplier).filter(Supplier.id == sup_id).first()
+        if not sup:
+            return {"success": False, "message": "Supplier not found.", "status": 404}
+
+        po_id = None
+        po_ref = None
+        if purchase_order_id is not None and str(purchase_order_id).strip() != "":
+            try:
+                po_id = int(purchase_order_id)
+            except (TypeError, ValueError):
+                return {"success": False, "message": "Invalid purchase_order_id.", "status": 400}
+            po = db.query(PurchaseOrder).filter(PurchaseOrder.id == po_id).with_for_update().first()
+            if not po:
+                return {"success": False, "message": "Purchase order not found.", "status": 404}
+            if po.supplier_id != sup.id:
+                return {"success": False, "message": "Purchase order belongs to a different supplier.", "status": 400}
+            if po.status == "cancelled":
+                return {"success": False, "message": "Cannot record payment against a cancelled PO.", "status": 400}
+            po_ref = po.reference
+
+            po_lines = db.query(PurchaseOrderLine).filter(PurchaseOrderLine.purchase_order_id == po.id).all()
+            po_total = sum((Decimal(int(l.ordered_qty)) * to_decimal(l.unit_cost) for l in po_lines), Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            prior_paid = sum(
+                (to_decimal(p.amount) for p in db.query(SupplierPayment).filter(
+                    SupplierPayment.purchase_order_id == po.id,
+                    SupplierPayment.status == "completed",
+                ).all()),
+                Decimal("0.00"),
+            )
+            remaining_due = max(Decimal("0.00"), po_total - prior_paid).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            if clean_status == "completed" and amt_dec > (remaining_due + Decimal("0.01")):
+                return {
+                    "success": False,
+                    "message": f"Payment ₹{float(amt_dec):.2f} exceeds remaining PO balance due (₹{float(remaining_due):.2f}).",
+                    "status": 400,
+                }
+
+        now_dt = datetime.now(timezone.utc)
+        pay_num = f"SPAY-{now_dt.strftime('%Y%m%d%H%M%S')}-{secrets.token_hex(2).upper()}"
+        rec = SupplierPayment(
+            payment_number=pay_num,
+            supplier_id=sup.id,
+            purchase_order_id=po_id,
+            purchase_order_ref=po_ref,
+            amount=amt_dec,
+            payment_method=clean_method,
+            payment_reference=str(payment_reference or "").strip()[:120] or None,
+            payment_date=p_date,
+            status=clean_status,
+            notes=str(notes or "").strip()[:255] or None,
+            recorded_by=str(recorded_by or "Admin").strip()[:100],
+        )
+        db.add(rec)
+        db.flush()
+
+        return {
+            "success": True,
+            "message": f"Supplier payment {pay_num} (₹{float(amt_dec):.2f}) recorded for {sup.name}.",
+            "payment": rec.to_dict(supplier_name=sup.name),
+        }
+
+
+def update_supplier_payment_status(payment_id, status, payment_reference=None, notes=None):
+    """Settle a pending supplier payment to completed or mark cancelled."""
+    clean_status = str(status or "").strip().lower()
+    if clean_status not in ("completed", "pending", "cancelled"):
+        return {"success": False, "message": "Status must be 'completed', 'pending', or 'cancelled'.", "status": 400}
+
+    with get_db() as db:
+        rec = db.query(SupplierPayment).filter(SupplierPayment.id == int(payment_id)).with_for_update().first()
+        if not rec:
+            return {"success": False, "message": "Supplier payment record not found.", "status": 404}
+        if clean_status == "completed" and rec.status != "completed" and rec.purchase_order_id:
+            po_lines = db.query(PurchaseOrderLine).filter(PurchaseOrderLine.purchase_order_id == rec.purchase_order_id).all()
+            po_total = sum((Decimal(int(l.ordered_qty)) * to_decimal(l.unit_cost) for l in po_lines), Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            prior_paid = sum(
+                (to_decimal(p.amount) for p in db.query(SupplierPayment).filter(
+                    SupplierPayment.purchase_order_id == rec.purchase_order_id,
+                    SupplierPayment.status == "completed",
+                    SupplierPayment.id != rec.id,
+                ).all()),
+                Decimal("0.00"),
+            )
+            rem = max(Decimal("0.00"), po_total - prior_paid).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            if to_decimal(rec.amount) > (rem + Decimal("0.01")):
+                return {"success": False, "message": f"Settlement exceeds remaining PO balance due (₹{float(rem):.2f}).", "status": 400}
+
+        rec.status = clean_status
+        if payment_reference is not None:
+            rec.payment_reference = str(payment_reference).strip()[:120] or None
+        if notes is not None:
+            rec.notes = str(notes).strip()[:255] or None
+        sup = db.query(Supplier).filter(Supplier.id == rec.supplier_id).first()
+        db.flush()
+        return {
+            "success": True,
+            "message": f"Payment {rec.payment_number} updated to {clean_status}.",
+            "payment": rec.to_dict(supplier_name=sup.name if sup else ""),
+        }
+
+
+def get_supplier_payments(
+    supplier_id=None,
+    purchase_order_id=None,
+    status=None,
+    search=None,
+    start_date=None,
+    end_date=None,
+    limit=150,
+):
+    """Retrieve Supplier Payment ledger, per-supplier payable balances, and aggregate AP summary."""
+    with get_db() as db:
+        suppliers = db.query(Supplier).order_by(Supplier.name.asc()).all()
+        sup_map = {s.id: s for s in suppliers}
+
+        # Aggregate PO billing across all non-cancelled POs
+        all_pos = db.query(PurchaseOrder).filter(PurchaseOrder.status != "cancelled").all()
+        all_po_lines = db.query(PurchaseOrderLine).all()
+        po_totals = {}
+        po_rec_totals = {}
+        for l in all_po_lines:
+            uc = to_decimal(l.unit_cost)
+            po_totals[l.purchase_order_id] = po_totals.get(l.purchase_order_id, Decimal("0.00")) + (Decimal(int(l.ordered_qty)) * uc)
+            po_rec_totals[l.purchase_order_id] = po_rec_totals.get(l.purchase_order_id, Decimal("0.00")) + (Decimal(int(l.received_qty)) * uc)
+
+        all_completed_pays = db.query(SupplierPayment).filter(SupplierPayment.status == "completed").all()
+        paid_by_sup = {}
+        paid_by_po = {}
+        for p in all_completed_pays:
+            amt = to_decimal(p.amount)
+            paid_by_sup[p.supplier_id] = paid_by_sup.get(p.supplier_id, Decimal("0.00")) + amt
+            if p.purchase_order_id:
+                paid_by_po[p.purchase_order_id] = paid_by_po.get(p.purchase_order_id, Decimal("0.00")) + amt
+
+        billed_by_sup = {}
+        po_cnt_by_sup = {}
+        unpaid_po_cnt = 0
+        for po in all_pos:
+            tot = po_totals.get(po.id, Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            billed_by_sup[po.supplier_id] = billed_by_sup.get(po.supplier_id, Decimal("0.00")) + tot
+            po_cnt_by_sup[po.supplier_id] = po_cnt_by_sup.get(po.supplier_id, 0) + 1
+            if paid_by_po.get(po.id, Decimal("0.00")) < tot:
+                unpaid_po_cnt += 1
+
+        supplier_balances = []
+        tot_billed = Decimal("0.00")
+        tot_paid = Decimal("0.00")
+        tot_outstanding = Decimal("0.00")
+        for s in suppliers:
+            s_billed = billed_by_sup.get(s.id, Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            s_paid = paid_by_sup.get(s.id, Decimal("0.00")).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            s_due = max(Decimal("0.00"), s_billed - s_paid).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+            tot_billed += s_billed
+            tot_paid += s_paid
+            tot_outstanding += s_due
+            if s.is_active or s_billed > Decimal("0.00") or s_paid > Decimal("0.00"):
+                supplier_balances.append({
+                    "supplier_id": s.id,
+                    "supplier_name": s.name,
+                    "po_count": po_cnt_by_sup.get(s.id, 0),
+                    "total_billed": float(s_billed),
+                    "total_billed_paise": to_paise(s_billed),
+                    "total_paid": float(s_paid),
+                    "total_paid_paise": to_paise(s_paid),
+                    "balance_due": float(s_due),
+                    "balance_due_paise": to_paise(s_due),
+                })
+
+        # Filtered payment query
+        q = db.query(SupplierPayment)
+        if supplier_id:
+            try:
+                q = q.filter(SupplierPayment.supplier_id == int(supplier_id))
+            except (TypeError, ValueError):
+                pass
+        if purchase_order_id:
+            try:
+                q = q.filter(SupplierPayment.purchase_order_id == int(purchase_order_id))
+            except (TypeError, ValueError):
+                pass
+        if status and str(status).strip().lower() != "all":
+            q = q.filter(SupplierPayment.status == str(status).strip().lower())
+        if start_date:
+            q = q.filter(SupplierPayment.payment_date >= str(start_date).strip())
+        if end_date:
+            q = q.filter(SupplierPayment.payment_date <= str(end_date).strip())
+        if search:
+            pat = f"%{str(search).strip()}%"
+            q = q.filter(
+                (SupplierPayment.payment_number.ilike(pat)) |
+                (SupplierPayment.purchase_order_ref.ilike(pat)) |
+                (SupplierPayment.payment_reference.ilike(pat)) |
+                (SupplierPayment.notes.ilike(pat))
+            )
+
+        rows = q.order_by(desc(SupplierPayment.id)).limit(min(max(int(limit or 150), 1), 500)).all()
+        payments_out = [
+            r.to_dict(supplier_name=sup_map[r.supplier_id].name if r.supplier_id in sup_map else "Unknown")
+            for r in rows
+        ]
+
+        pending_pays = sum((to_decimal(p["amount"]) for p in payments_out if p["status"] == "pending"), Decimal("0.00"))
+        return {
+            "success": True,
+            "payments": payments_out,
+            "supplier_balances": supplier_balances,
+            "payment_methods": list(SUPPLIER_PAYMENT_METHODS),
+            "summary": {
+                "payments_count": len(payments_out),
+                "total_po_billed": float(tot_billed),
+                "total_po_billed_paise": to_paise(tot_billed),
+                "total_paid": float(tot_paid),
+                "total_paid_paise": to_paise(tot_paid),
+                "outstanding_payable": float(tot_outstanding),
+                "outstanding_payable_paise": to_paise(tot_outstanding),
+                "pending_payments_amount": float(pending_pays),
+                "unpaid_po_count": unpaid_po_cnt,
+            },
+        }
+
+
+# ── Barcode Label Printing & Physical Scanner Diagnostic Engine ──────
+def get_product_barcode_svg(identifier_or_code):
+    """Render SVG barcode for either an active product identifier or a raw code."""
+    from barcode_engine import render_barcode_svg
+
+    prod = get_product_by_code(identifier_or_code)
+    code = (prod.get("barcode") or prod.get("sku") or prod.get("name")) if prod else str(identifier_or_code or "").strip()
+    if not code:
+        return None
+    return render_barcode_svg(code)
+
+
+def build_barcode_labels_html(
+    items_spec=None,
+    item_name=None,
+    copies=1,
+    layout="grid",
+    batch_number=None,
+    show_price=True,
+    show_batch=True,
+    show_expiry=True,
+):
+    """
+    Build a print-ready HTML barcode label sheet from catalog items.
+    Supports `items_spec="rice:2,wheat:4"` or single `item_name` + `copies`.
+    """
+    from barcode_engine import render_label_sheet_html
+
+    requested = []
+    if items_spec:
+        for chunk in str(items_spec).split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            if ":" in chunk:
+                name_part, cnt_part = chunk.rsplit(":", 1)
+                try:
+                    c_val = max(1, min(int(cnt_part.strip()), 60))
+                except ValueError:
+                    c_val = 1
+                requested.append((name_part.strip(), c_val))
+            else:
+                requested.append((chunk, 1))
+    elif item_name:
+        try:
+            c_val = max(1, min(int(copies or 1), 60))
+        except (TypeError, ValueError):
+            c_val = 1
+        requested.append((str(item_name).strip(), c_val))
+
+    labels = []
+    with get_db() as db:
+        gst_cfg = db.query(GSTConfig).first()
+        store_name = (gst_cfg.store_name if gst_cfg and gst_cfg.store_name else "GroceryPro Enterprise")[:36]
+
+        if not requested:
+            prods = db.query(Product).filter(Product.is_active == 1).order_by(Product.name.asc()).limit(12).all()
+            for p in prods:
+                pd = p.to_dict()
+                pd["display_name"] = pd["name"].capitalize()
+                pd["copies"] = 1
+                labels.append(pd)
+        else:
+            for ident, cnt in requested:
+                prod = db.query(Product).filter(
+                    Product.is_active == 1,
+                    (func.lower(Product.name) == ident.lower()) |
+                    (func.lower(Product.sku) == ident.lower()) |
+                    (Product.barcode == ident)
+                ).first()
+                if prod:
+                    pd = prod.to_dict()
+                    pd["display_name"] = pd["name"].capitalize()
+                    pd["copies"] = cnt
+                    if batch_number:
+                        pd["batch_number"] = str(batch_number).strip()
+                    labels.append(pd)
+
+    if not labels:
+        return None
+
+    return render_label_sheet_html(
+        labels,
+        layout=layout,
+        store_name=store_name,
+        show_price=bool(show_price),
+        show_batch=bool(show_batch),
+        show_expiry=bool(show_expiry),
+    )
+
+
+def test_physical_barcode_scan(code, keystroke_intervals_ms=None, scan_duration_ms=None, device_hint=None):
+    """
+    Validate a scanned payload from a physical USB HID / Bluetooth scanner:
+    - Computes EAN-13 ISO check-digit integrity or Code-128 classification
+    - Classifies rapid keystroke bursts (<=80ms avg interval) as genuine hardware scanner input
+    - Performs live Product & ProductBatch lookup for instant inventory verification
+    """
+    from barcode_engine import analyze_scanner_input
+
+    clean_code = str(code or "").strip()
+    if not clean_code:
+        return {"success": False, "message": "Scanned barcode payload cannot be empty.", "status": 400}
+
+    diag = analyze_scanner_input(
+        clean_code,
+        intervals_ms=keystroke_intervals_ms,
+        scan_duration_ms=scan_duration_ms,
+    )
+    prod = get_product_by_code(clean_code)
+    batch_match = None
+    if not prod:
+        with get_db() as db:
+            b = db.query(ProductBatch).filter(func.lower(ProductBatch.batch_number) == clean_code.lower()).first()
+            if b:
+                batch_match = b.to_dict()
+                p_obj = db.query(Product).filter(Product.name == b.product_name, Product.is_active == 1).first()
+                if p_obj:
+                    prod = p_obj.to_dict()
+
+    diag["catalog_matched"] = bool(prod)
+    diag["product"] = prod
+    diag["matched_batch"] = batch_match
+    diag["device_hint"] = str(device_hint or ("USB/BT Hardware HID" if diag["is_hardware_burst"] else "Manual Keyboard / Probe"))
+    diag["ready_for_pos"] = bool(prod and prod.get("expiry_status") != "EXPIRED" and int(prod.get("stock", 0)) > 0)
+    return {
+        "success": True,
+        "diagnostic": diag,
+    }
+
 
 
 

@@ -213,6 +213,12 @@
         <a href="#integrations-hub" class="nav-link" onclick="document.getElementById('integrations-hub').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">hub</span> UPI Gateway, Email &amp; Excel
         </a>
+        <a href="#supplier-payments" class="nav-link" onclick="document.getElementById('supplier-payments').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">account_balance_wallet</span> Supplier Payments (AP)
+        </a>
+        <a href="#barcode-scanner-lab" class="nav-link" onclick="document.getElementById('barcode-scanner-lab').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">qr_code_2</span> Barcode Labels &amp; Scanner
+        </a>
       </nav>
     </div>
     <div>
@@ -546,8 +552,106 @@
       </section>
 
       <section class="table-card mb-lg" id="purchase-orders">
-        <div class="table-header"><div><div class="table-title">Purchase Orders &amp; Receiving</div><div style="font-size:11px;color:var(--outline);margin-top:2px;">Stock increases only when received quantities are confirmed</div></div><button class="btn btn-primary btn-sm" onclick="openPurchaseOrderModal()"><span class="material-icons">post_add</span> Create PO</button></div>
-        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Lines / Progress</th><th>Created</th><th>Status</th><th></th></tr></thead><tbody id="purchase-order-body"><tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">Loading purchase orders…</td></tr></tbody></table></div>
+        <div class="table-header">
+          <div>
+            <div class="table-title">Purchase Orders &amp; Receiving</div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">Stock increases only when received quantities are confirmed · Track PO billing vs supplier payments</div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="document.getElementById('supplier-payments').scrollIntoView({behavior:'smooth'})">
+              <span class="material-icons">account_balance_wallet</span> Supplier Payables
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openPurchaseOrderModal()"><span class="material-icons">post_add</span> Create PO</button>
+          </div>
+        </div>
+        <div style="overflow-x:auto;"><table class="data-table"><thead><tr><th>Reference</th><th>Supplier</th><th>Lines / Progress</th><th style="text-align:right;">Total / Paid / Bal</th><th>Created</th><th>Status</th><th>Actions</th></tr></thead><tbody id="purchase-order-body"><tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">Loading purchase orders…</td></tr></tbody></table></div>
+      </section>
+
+      <!-- ═══ SUPPLIER PAYMENT TRACKING (ACCOUNTS PAYABLE) ═══ -->
+      <section class="table-card mb-lg" id="supplier-payments" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:var(--primary);">account_balance_wallet</span>
+              Supplier Payment Tracking &amp; Accounts Payable
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Exact Decimal &amp; paise tracking for vendor PO settlements, partial payments, NEFT/UPI/cheque references, and unpaid balances
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="downloadExcelReport('supplier_payments')">
+              <span class="material-icons">table_view</span> Export Payables (.xlsx)
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadSupplierPayments(); loadPurchaseOrders();">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openSupplierPaymentModal()">
+              <span class="material-icons">payments</span> Record Supplier Payment
+            </button>
+          </div>
+        </div>
+
+        <!-- AP KPI Strip -->
+        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);">Total PO Billed</div>
+            <div style="font-size:18px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="sp-kpi-billed">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;">All active vendor POs</div>
+          </div>
+          <div style="border:1px solid #bbf7d0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);">Total Paid to Suppliers</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="sp-kpi-paid">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;" id="sp-kpi-count">0 settled vouchers</div>
+          </div>
+          <div style="border:1px solid #fed7aa;border-radius:10px;padding:12px;background:#fff7ed;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#c2410c;">Outstanding Payable</div>
+            <div style="font-size:18px;font-weight:800;color:#c2410c;margin-top:4px;" id="sp-kpi-outstanding">₹0.00</div>
+            <div style="font-size:10.5px;color:#9a3412;margin-top:2px;" id="sp-kpi-unpaid-pos">0 unpaid / partial POs</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#0284c7;">Pending Clearance</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="sp-kpi-pending">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;">Cheques / clearing in progress</div>
+          </div>
+        </div>
+
+        <!-- Per-Supplier Payable Balances + Payment Filters -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:10px var(--space-lg);display:flex;gap:10px;flex-wrap:wrap;align-items:center;justify-content:space-between;">
+          <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+            <input type="text" id="sp-filter-search" class="form-input" placeholder="Search SPAY-#, PO Ref, UTR, Notes…" oninput="loadSupplierPayments()" style="width:240px;font-size:12px;"/>
+            <select id="sp-filter-supplier" class="form-input form-select" onchange="loadSupplierPayments()" style="width:auto;font-size:12px;">
+              <option value="">All Suppliers</option>
+            </select>
+            <select id="sp-filter-status" class="form-input form-select" onchange="loadSupplierPayments()" style="width:auto;font-size:12px;">
+              <option value="all">All Statuses</option>
+              <option value="completed">Completed</option>
+              <option value="pending">Pending</option>
+              <option value="cancelled">Cancelled</option>
+            </select>
+          </div>
+          <div id="sp-vendor-chips" style="display:flex;gap:6px;flex-wrap:wrap;"></div>
+        </div>
+
+        <div style="overflow-x:auto;max-height:320px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Voucher #</th>
+                <th>Date</th>
+                <th>Supplier</th>
+                <th>PO Link</th>
+                <th>Method &amp; UTR/Ref</th>
+                <th style="text-align:right;">Amount</th>
+                <th>Status</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody id="supplier-payments-body">
+              <tr><td colspan="8" style="text-align:center;padding:24px;color:var(--outline);">Loading supplier payment ledger…</td></tr>
+            </tbody>
+          </table>
+        </div>
       </section>
 
       <!-- ═══ BATCH & LOT MATRIX (FEFO) ═══ -->
@@ -1452,6 +1556,107 @@
         </div>
       </section>
 
+      <!-- ═══ BARCODE LABEL PRINTING & PHYSICAL SCANNER TEST STUDIO ═══ -->
+      <section class="table-card mb-lg" id="barcode-scanner-lab" style="margin-top:var(--space-lg);">
+        <div class="table-header">
+          <div>
+            <div class="table-title" style="display:flex;align-items:center;gap:8px;">
+              <span class="material-icons" style="color:var(--primary);">qr_code_2</span>
+              Barcode Label Printing &amp; Physical Scanner Testing Studio
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Generate scannable EAN-13 / Code-128B vector SVG labels (A4 &amp; Thermal 50×25mm) and calibrate physical USB HID / Bluetooth scanners
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="openBarcodePrintSheet('all')">
+              <span class="material-icons">print</span> Print Catalog Sample Sheet
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openBarcodePrintSheet('single')">
+              <span class="material-icons">local_printshop</span> Print Selected Label Sheet
+            </button>
+          </div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:var(--space-lg);background:#fff;">
+          <!-- Left: Barcode Label Printer Studio -->
+          <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px;">
+            <div style="font-size:14px;font-weight:800;color:var(--on-surface);margin-bottom:4px;">Barcode Label Printer</div>
+            <div style="font-size:11px;color:var(--outline);margin-bottom:12px;">Select a SKU/product, copy count &amp; sticker roll geometry</div>
+            <div style="display:grid;grid-template-columns:1.3fr 0.7fr;gap:10px;">
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Product / SKU</label>
+                <select id="lbl-product-select" class="form-input form-select" onchange="refreshBarcodeLabelPreview()" style="font-size:12px;"></select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Label Copies</label>
+                <input id="lbl-copies" type="number" min="1" max="60" value="6" class="form-input" style="font-size:12px;"/>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Sheet Layout</label>
+                <select id="lbl-layout" class="form-input form-select" style="font-size:12px;">
+                  <option value="grid">A4 Sticky Grid (3 Columns)</option>
+                  <option value="thermal">Thermal Roll (50×25mm Continuous)</option>
+                </select>
+              </div>
+              <div class="form-group">
+                <label class="form-label" style="font-size:11px;">Batch Override (Optional)</label>
+                <input id="lbl-batch-override" class="form-input" placeholder="Use active batch" style="font-size:12px;"/>
+              </div>
+            </div>
+            <div style="display:flex;gap:14px;font-size:12px;margin:10px 0;">
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="lbl-show-price" checked/> Show MRP</label>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="lbl-show-batch" checked/> Show Batch/Lot</label>
+              <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="lbl-show-expiry" checked/> Show Expiry</label>
+            </div>
+            <div id="lbl-svg-preview-box" style="background:#f8fafc;border:1px dashed #94a3b8;border-radius:10px;padding:12px;display:flex;flex-direction:column;align-items:center;justify-content:center;min-height:110px;">
+              <span style="font-size:11.5px;color:var(--outline);">Select a product to preview scannable vector barcode…</span>
+            </div>
+            <div style="display:flex;gap:8px;margin-top:12px;">
+              <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openBarcodePrintSheet('single')">
+                <span class="material-icons">print</span> Launch Print Sheet
+              </button>
+              <button class="btn btn-secondary btn-sm" onclick="scanPreviewIntoTester()">
+                Test Scan This Code
+              </button>
+            </div>
+          </div>
+
+          <!-- Right: Physical Barcode Scanner Test Suite -->
+          <div style="border:1px solid #e2e8f0;border-radius:12px;padding:16px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <div>
+                <div style="font-size:14px;font-weight:800;color:var(--on-surface);">Physical Barcode Scanner Test Lab</div>
+                <div style="font-size:11px;color:var(--outline);">Focus below &amp; pull physical USB/BT scanner trigger (analyzes HID timing &lt;80ms &amp; EAN-13 checksum)</div>
+              </div>
+              <span id="admin-scan-status-pill" class="badge" style="background:#e0f2fe;color:#0284c7;font-weight:700;">READY</span>
+            </div>
+            <div style="display:flex;gap:8px;margin-bottom:10px;">
+              <input id="admin-scanner-test-input" class="form-input" placeholder="Click here &amp; scan barcode with physical scanner (Enter submits)…" style="flex:1;font-family:monospace;font-size:12.5px;"/>
+              <button class="btn btn-secondary btn-sm" onclick="runAdminScannerSyntheticBurst()">12ms HID Sim</button>
+            </div>
+            <div id="admin-scanner-diag-box" style="background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:10px;font-size:12px;margin-bottom:10px;">
+              <span style="color:var(--outline);">Scan any printed label or screen SVG barcode to inspect check digit &amp; catalog resolution.</span>
+            </div>
+            <div style="max-height:175px;overflow-y:auto;border:1px solid #e2e8f0;border-radius:8px;">
+              <table class="data-table">
+                <thead>
+                  <tr>
+                    <th>Code</th>
+                    <th>Symbology / Checksum</th>
+                    <th>Timing</th>
+                    <th>Catalog Match</th>
+                  </tr>
+                </thead>
+                <tbody id="admin-scanner-test-tbody">
+                  <tr><td colspan="4" style="text-align:center;padding:14px;color:var(--outline);">No test scans recorded in this session.</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -1677,6 +1882,69 @@
   </div>
 
   <div class="modal-overlay" id="purchase-order-modal"><div class="modal"><button class="modal-close" onclick="closePurchaseOrderModal()"><span class="material-icons" style="font-size:18px;">close</span></button><div class="modal-title">Create Purchase Order</div><p style="font-size:12px;color:var(--outline);margin:4px 0 16px;">Create an order; inventory remains unchanged until receiving.</p><div style="display:flex;flex-direction:column;gap:13px;"><div class="form-group"><label class="form-label">Supplier</label><select class="form-input form-select" id="po-supplier"></select></div><div class="form-group"><label class="form-label">Product</label><select class="form-input form-select" id="po-product"></select></div><div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;"><div class="form-group"><label class="form-label">Ordered Quantity</label><input class="form-input" id="po-qty" type="number" min="1" value="1"/></div><div class="form-group"><label class="form-label">Unit Cost (₹)</label><input class="form-input" id="po-cost" type="number" min="0" step="0.01" value="0"/></div></div><div class="form-group"><label class="form-label">Notes</label><input class="form-input" id="po-notes" maxlength="255" placeholder="Optional supplier reference"/></div><div id="po-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div><button class="btn btn-primary btn-full" onclick="createPurchaseOrder()"><span class="material-icons">post_add</span> Create Purchase Order</button></div></div></div>
+
+  <!-- ═══ RECORD SUPPLIER PAYMENT MODAL ═══ -->
+  <div class="modal-overlay" id="supplier-payment-modal">
+    <div class="modal">
+      <button class="modal-close" onclick="closeSupplierPaymentModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div class="modal-title">Record Supplier Payment</div>
+      <p style="font-size:12px;color:var(--outline);margin:4px 0 16px;">Settle a Purchase Order (partial or full) or record an on-account supplier payment.</p>
+      <div style="display:flex;flex-direction:column;gap:12px;">
+        <div class="form-group">
+          <label class="form-label">Supplier <span style="color:var(--error);">*</span></label>
+          <select class="form-input form-select" id="sp-pay-supplier" onchange="populatePoOptionsForSupplier()"></select>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Link to Purchase Order (Optional)</label>
+          <select class="form-input form-select" id="sp-pay-po" onchange="syncSuggestedPoAmount()">
+            <option value="">On-Account / General Vendor Settlement</option>
+          </select>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Amount (₹) <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="sp-pay-amount" type="number" min="0.01" step="0.01" placeholder="0.00"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Payment Date</label>
+            <input class="form-input" id="sp-pay-date" type="date"/>
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Payment Method</label>
+            <select class="form-input form-select" id="sp-pay-method">
+              <option value="Bank Transfer (NEFT/RTGS)">Bank Transfer (NEFT/RTGS)</option>
+              <option value="UPI">UPI</option>
+              <option value="Cheque">Cheque</option>
+              <option value="Cash">Cash</option>
+              <option value="Card">Card</option>
+              <option value="Credit Note">Credit Note</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Status</label>
+            <select class="form-input form-select" id="sp-pay-status">
+              <option value="completed">Completed / Paid</option>
+              <option value="pending">Pending Clearing (Cheque)</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Bank UTR / Cheque / Transaction Reference</label>
+          <input class="form-input" id="sp-pay-ref" maxlength="120" placeholder="e.g., UTR412098765432 or CHQ-8821"/>
+        </div>
+        <div class="form-group">
+          <label class="form-label">Notes</label>
+          <input class="form-input" id="sp-pay-notes" maxlength="255" placeholder="Optional audit remarks"/>
+        </div>
+        <div id="sp-pay-error" class="error-msg hidden" style="background:var(--error-container);padding:10px;border-radius:8px;color:#7f1d1d;"></div>
+        <button class="btn btn-primary btn-full" id="sp-pay-save-btn" onclick="submitSupplierPayment()">
+          <span class="material-icons">payments</span> Record Supplier Payment
+        </button>
+      </div>
+    </div>
+  </div>
 
   <!-- ═══ ADD PRODUCT BATCH MODAL ═══ -->
   <div class="modal-overlay" id="add-batch-modal">
@@ -2240,9 +2508,14 @@
           <td><span class="badge ${stBadges[st]}"><span class="badge-dot badge-dot-${st==='ok'?'success':st==='low'?'warning':'error'}"></span>${stLabels[st]}</span></td>
           <td style="font-size:11px;color:var(--outline);">${restockDates[item.name]||'N/A'}</td>
           <td>
-            <button class="select-btn ${selectedItem===item.name?'sel':''}" onclick="event.stopPropagation();selectItem('${item.name}')">
-              ${selectedItem===item.name ? 'Selected' : 'Adjust'}
-            </button>
+            <div style="display:flex;gap:4px;">
+              <button class="select-btn ${selectedItem===item.name?'sel':''}" onclick="event.stopPropagation();selectItem('${item.name}')">
+                ${selectedItem===item.name ? 'Selected' : 'Adjust'}
+              </button>
+              <button class="select-btn" onclick="event.stopPropagation();quickPrintProductLabel('${item.name}')" title="Print Barcode Label Sheet">
+                Label
+              </button>
+            </div>
           </td>
         </tr>`;
       }).join('');
@@ -2649,9 +2922,26 @@
         purchaseOrders = data.orders || [];
         body.innerHTML = purchaseOrders.length ? purchaseOrders.map(order => {
           const progress = order.lines.map(line => `${supplierEscape(line.product_name)}: ${line.received_qty}/${line.ordered_qty}`).join('<br>');
-          return `<tr><td><strong>${supplierEscape(order.reference)}</strong></td><td>${supplierEscape(order.supplier_name)}</td><td>${progress}</td><td>${supplierEscape(order.created_at)}</td><td><span class="badge ${order.status === 'received' ? 'badge-success' : order.status === 'partial' ? 'badge-warning' : 'badge-neutral'}">${order.status.toUpperCase()}</span></td><td>${order.status !== 'received' && order.status !== 'cancelled' ? `<button class="select-btn" onclick="receivePurchaseOrder(${order.id})">Receive</button>` : '—'}</td></tr>`;
-        }).join('') : '<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--outline);">No purchase orders yet.</td></tr>';
-      } catch (error) { body.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`; }
+          const tot = Number(order.total_cost || 0);
+          const paid = Number(order.paid_amount || 0);
+          const bal = Number(order.balance_due || 0);
+          const pBadge = order.payment_status === 'paid' ? 'badge-success' : order.payment_status === 'partial' ? 'badge-warning' : 'badge-neutral';
+          return `<tr>
+            <td><strong>${supplierEscape(order.reference)}</strong></td>
+            <td>${supplierEscape(order.supplier_name)}</td>
+            <td>${progress}</td>
+            <td style="text-align:right;font-size:11.5px;"><strong>₹${tot.toFixed(2)}</strong><br><span style="color:#15803d;">Paid: ₹${paid.toFixed(2)}</span> · <span style="color:${bal > 0 ? '#c2410c' : '#64748b'};">Bal: ₹${bal.toFixed(2)}</span></td>
+            <td>${supplierEscape(order.created_at)}</td>
+            <td><span class="badge ${order.status === 'received' ? 'badge-success' : order.status === 'partial' ? 'badge-warning' : 'badge-neutral'}">${order.status.toUpperCase()}</span><br><span class="badge ${pBadge}" style="margin-top:3px;font-size:9.5px;">${String(order.payment_status || 'unpaid').toUpperCase()}</span></td>
+            <td>
+              <div style="display:flex;gap:4px;flex-wrap:wrap;">
+                ${order.status !== 'received' && order.status !== 'cancelled' ? `<button class="select-btn" onclick="receivePurchaseOrder(${order.id})">Receive</button>` : ''}
+                ${bal > 0 ? `<button class="select-btn" onclick="openSupplierPaymentModal(${order.supplier_id}, ${order.id})" style="background:#dcfce7;color:#15803d;">Pay</button>` : ''}
+              </div>
+            </td>
+          </tr>`;
+        }).join('') : '<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--outline);">No purchase orders yet.</td></tr>';
+      } catch (error) { body.innerHTML = `<tr><td colspan="7" style="text-align:center;padding:32px;color:var(--error);">${supplierEscape(error.message)}</td></tr>`; }
     }
 
     function openPurchaseOrderModal() {
@@ -4980,11 +5270,305 @@
       } catch (e) {}
     }
 
+    /* ── Supplier Payment Tracking (Accounts Payable) Controller ── */
+    async function loadSupplierPayments() {
+      try {
+        const q = (document.getElementById('sp-filter-search')?.value || '').trim();
+        const supId = document.getElementById('sp-filter-supplier')?.value || '';
+        const st = document.getElementById('sp-filter-status')?.value || 'all';
+        const params = new URLSearchParams({ status: st });
+        if (q) params.set('search', q);
+        if (supId) params.set('supplier_id', supId);
+
+        const res = await fetch(`/api/admin/supplier-payments?${params.toString()}`);
+        const data = await res.json();
+        if (!data.success) return;
+        const s = data.summary || {};
+        if (document.getElementById('sp-kpi-billed')) document.getElementById('sp-kpi-billed').textContent = '₹' + Number(s.total_po_billed || 0).toFixed(2);
+        if (document.getElementById('sp-kpi-paid')) document.getElementById('sp-kpi-paid').textContent = '₹' + Number(s.total_paid || 0).toFixed(2);
+        if (document.getElementById('sp-kpi-count')) document.getElementById('sp-kpi-count').textContent = `${s.payments_count || 0} recorded vouchers`;
+        if (document.getElementById('sp-kpi-outstanding')) document.getElementById('sp-kpi-outstanding').textContent = '₹' + Number(s.outstanding_payable || 0).toFixed(2);
+        if (document.getElementById('sp-kpi-unpaid-pos')) document.getElementById('sp-kpi-unpaid-pos').textContent = `${s.unpaid_po_count || 0} unpaid / partial POs`;
+        if (document.getElementById('sp-kpi-pending')) document.getElementById('sp-kpi-pending').textContent = '₹' + Number(s.pending_payments_amount || 0).toFixed(2);
+
+        const supFilter = document.getElementById('sp-filter-supplier');
+        if (supFilter && data.supplier_balances) {
+          const prev = supFilter.value;
+          supFilter.innerHTML = '<option value="">All Suppliers</option>' +
+            data.supplier_balances.map(b => `<option value="${b.supplier_id}">${supplierEscape(b.supplier_name)} (Due ₹${Number(b.balance_due).toFixed(2)})</option>`).join('');
+          supFilter.value = prev;
+        }
+
+        const chips = document.getElementById('sp-vendor-chips');
+        if (chips && data.supplier_balances) {
+          chips.innerHTML = data.supplier_balances.filter(b => b.balance_due > 0).slice(0, 5).map(b =>
+            `<button type="button" class="select-btn" onclick="openSupplierPaymentModal(${b.supplier_id})" style="background:#fff;border:1px solid #fdba74;color:#c2410c;font-size:11px;">${supplierEscape(b.supplier_name)}: ₹${Number(b.balance_due).toFixed(2)} due</button>`
+          ).join('');
+        }
+
+        const tbody = document.getElementById('supplier-payments-body');
+        const rows = data.payments || [];
+        if (tbody) {
+          tbody.innerHTML = rows.length ? rows.map(p => {
+            const stCls = p.status === 'completed' ? 'badge-success' : (p.status === 'pending' ? 'badge-warning' : 'badge-error');
+            return `<tr>
+              <td style="font-family:monospace;font-size:11px;font-weight:700;">${supplierEscape(p.payment_number)}</td>
+              <td style="font-size:11.5px;">${supplierEscape(p.payment_date)}</td>
+              <td style="font-weight:700;">${supplierEscape(p.supplier_name)}</td>
+              <td style="font-size:11px;font-family:monospace;">${p.purchase_order_ref ? supplierEscape(p.purchase_order_ref) : '<span style="color:var(--outline);">On-Account</span>'}</td>
+              <td style="font-size:11px;">${supplierEscape(p.payment_method)}${p.payment_reference ? '<br><span style="font-family:monospace;color:var(--outline);">Ref: ' + supplierEscape(p.payment_reference) + '</span>' : ''}</td>
+              <td style="text-align:right;font-weight:800;">₹${Number(p.amount || 0).toFixed(2)}</td>
+              <td><span class="badge ${stCls}">${String(p.status || '').toUpperCase()}</span></td>
+              <td>
+                ${p.status === 'pending' ? `<button class="select-btn" onclick="markSupplierPaymentSettled(${p.id})" style="background:#dcfce7;color:#15803d;">Mark Settled</button>` : `<span style="font-size:11px;color:var(--outline);">${supplierEscape(p.recorded_by)}</span>`}
+              </td>
+            </tr>`;
+          }).join('') : '<tr><td colspan="8" style="text-align:center;padding:24px;color:var(--outline);">No supplier payments recorded yet.</td></tr>';
+        }
+      } catch (e) {}
+    }
+
+    function openSupplierPaymentModal(presetSupplierId = null, presetPoId = null) {
+      const activeSups = suppliers.filter(s => s.is_active);
+      if (!activeSups.length) {
+        showToast('Add an active supplier before recording payments.', 'warning');
+        return;
+      }
+      const supSel = document.getElementById('sp-pay-supplier');
+      supSel.innerHTML = activeSups.map(s => `<option value="${s.id}">${supplierEscape(s.name)}</option>`).join('');
+      if (presetSupplierId) supSel.value = String(presetSupplierId);
+      populatePoOptionsForSupplier(presetPoId);
+      document.getElementById('sp-pay-date').value = new Date().toISOString().slice(0, 10);
+      document.getElementById('sp-pay-ref').value = '';
+      document.getElementById('sp-pay-notes').value = '';
+      document.getElementById('sp-pay-error').classList.add('hidden');
+      document.getElementById('supplier-payment-modal').classList.add('open');
+    }
+
+    function closeSupplierPaymentModal() {
+      document.getElementById('supplier-payment-modal')?.classList.remove('open');
+    }
+
+    function populatePoOptionsForSupplier(presetPoId = null) {
+      const supId = Number(document.getElementById('sp-pay-supplier')?.value || 0);
+      const poSel = document.getElementById('sp-pay-po');
+      if (!poSel) return;
+      const openPos = purchaseOrders.filter(o => o.supplier_id === supId && o.status !== 'cancelled' && Number(o.balance_due || 0) > 0);
+      poSel.innerHTML = '<option value="">On-Account / General Vendor Settlement</option>' +
+        openPos.map(o => `<option value="${o.id}" data-due="${Number(o.balance_due || 0).toFixed(2)}">${supplierEscape(o.reference)} (Due ₹${Number(o.balance_due || 0).toFixed(2)})</option>`).join('');
+      if (presetPoId) poSel.value = String(presetPoId);
+      syncSuggestedPoAmount();
+    }
+
+    function syncSuggestedPoAmount() {
+      const poSel = document.getElementById('sp-pay-po');
+      const amtInp = document.getElementById('sp-pay-amount');
+      const due = poSel?.selectedOptions?.[0]?.dataset?.due;
+      if (amtInp && due) amtInp.value = due;
+    }
+
+    async function submitSupplierPayment() {
+      const payload = {
+        supplier_id: Number(document.getElementById('sp-pay-supplier')?.value || 0),
+        purchase_order_id: document.getElementById('sp-pay-po')?.value || null,
+        amount: document.getElementById('sp-pay-amount')?.value,
+        payment_date: document.getElementById('sp-pay-date')?.value,
+        payment_method: document.getElementById('sp-pay-method')?.value,
+        status: document.getElementById('sp-pay-status')?.value,
+        payment_reference: document.getElementById('sp-pay-ref')?.value.trim(),
+        notes: document.getElementById('sp-pay-notes')?.value.trim(),
+      };
+      const err = document.getElementById('sp-pay-error');
+      const btn = document.getElementById('sp-pay-save-btn');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/admin/supplier-payments', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to record supplier payment.');
+        closeSupplierPaymentModal();
+        showToast(data.message || 'Supplier payment recorded.', 'success');
+        await Promise.all([loadSupplierPayments(), loadPurchaseOrders()]);
+      } catch (ex) {
+        if (err) { err.textContent = ex.message; err.classList.remove('hidden'); }
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function markSupplierPaymentSettled(paymentId) {
+      try {
+        const res = await fetch(`/api/admin/supplier-payments/${paymentId}`, {
+          method: 'PUT',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({ status: 'completed' })
+        });
+        const data = await res.json();
+        if (!data.success) { showToast(data.message || 'Update failed', 'error'); return; }
+        showToast(data.message || 'Payment settled.', 'success');
+        await Promise.all([loadSupplierPayments(), loadPurchaseOrders()]);
+      } catch (e) { showToast('Network error updating payment status', 'error'); }
+    }
+
+    /* ── Barcode Label Printing & Physical Scanner Test Studio Controller ── */
+    let adminScannerDiagHistory = [];
+    let adminScanBuffer = '';
+    let adminScanIntervals = [];
+    let adminScanLastTime = Date.now();
+
+    function populateBarcodeLabelProductSelect() {
+      const sel = document.getElementById('lbl-product-select');
+      if (!sel || !allItems || !allItems.length) return;
+      const prev = sel.value;
+      sel.innerHTML = allItems.map(it =>
+        `<option value="${supplierEscape(it.name)}">${supplierEscape(capitalize(it.name))} (${supplierEscape(it.barcode || it.sku || 'SKU')}) — ₹${Number(it.price || 0).toFixed(2)}</option>`
+      ).join('');
+      if (prev && allItems.some(i => i.name === prev)) sel.value = prev;
+      refreshBarcodeLabelPreview();
+    }
+
+    async function refreshBarcodeLabelPreview() {
+      const name = document.getElementById('lbl-product-select')?.value;
+      const box = document.getElementById('lbl-svg-preview-box');
+      if (!box || !name) return;
+      try {
+        const res = await fetch(`/api/admin/barcode/svg/${encodeURIComponent(name)}`);
+        if (!res.ok) return;
+        const svgText = await res.text();
+        const item = allItems.find(i => i.name === name);
+        box.innerHTML = `
+          <div style="font-size:12px;font-weight:800;margin-bottom:4px;">${item ? supplierEscape(capitalize(item.name)) + ' · ₹' + Number(item.price || 0).toFixed(2) : supplierEscape(name)}</div>
+          <div>${svgText}</div>
+          <div style="font-size:10.5px;color:var(--outline);margin-top:4px;">Ready to scan physically with USB/BT Scanner · ${(item && item.batch_number) ? 'Lot: ' + supplierEscape(item.batch_number) : 'Active SKU'}</div>
+        `;
+      } catch (e) {}
+    }
+
+    function openBarcodePrintSheet(mode = 'single') {
+      const copies = Number(document.getElementById('lbl-copies')?.value || 6);
+      const layout = document.getElementById('lbl-layout')?.value || 'grid';
+      const batch = (document.getElementById('lbl-batch-override')?.value || '').trim();
+      const showPrice = document.getElementById('lbl-show-price')?.checked ? '1' : '0';
+      const showBatch = document.getElementById('lbl-show-batch')?.checked ? '1' : '0';
+      const showExpiry = document.getElementById('lbl-show-expiry')?.checked ? '1' : '0';
+      const params = new URLSearchParams({
+        layout,
+        copies: String(copies),
+        show_price: showPrice,
+        show_batch: showBatch,
+        show_expiry: showExpiry,
+      });
+      if (mode !== 'all') {
+        const itemName = document.getElementById('lbl-product-select')?.value;
+        if (!itemName) { showToast('Select a product first.', 'warning'); return; }
+        params.set('item', itemName);
+        if (batch) params.set('batch_number', batch);
+      }
+      window.open(`/api/admin/barcode/labels/html?${params.toString()}`, '_blank');
+    }
+
+    function quickPrintProductLabel(itemName) {
+      const sel = document.getElementById('lbl-product-select');
+      if (sel) { sel.value = itemName; refreshBarcodeLabelPreview(); }
+      openBarcodePrintSheet('single');
+    }
+
+    async function runAdminScannerDiagnostic(code, intervalsMs = []) {
+      const clean = String(code || '').trim();
+      if (!clean) return;
+      try {
+        const res = await fetch('/api/barcode/scanner-test', {
+          method: 'POST',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify({
+            code: clean,
+            keystroke_intervals_ms: intervalsMs,
+            scan_duration_ms: intervalsMs.reduce((a, b) => a + b, 0)
+          })
+        });
+        const data = await res.json();
+        const box = document.getElementById('admin-scanner-diag-box');
+        const pill = document.getElementById('admin-scan-status-pill');
+        if (!data.success || !data.diagnostic) {
+          if (box) box.innerHTML = `<span style="color:#b91c1c;font-weight:700;">Scan failed: ${data.message || 'Error'}</span>`;
+          return;
+        }
+        const d = data.diagnostic;
+        if (pill) {
+          pill.textContent = d.checksum_valid ? (d.is_hardware_burst ? 'HID PASS' : 'VALID') : 'CHECKSUM ERR';
+          pill.style.background = d.checksum_valid ? '#dcfce7' : '#fee2e2';
+          pill.style.color = d.checksum_valid ? '#15803d' : '#b91c1c';
+        }
+        if (box) {
+          box.innerHTML = `
+            <div><strong>${supplierEscape(d.code)}</strong> · ${supplierEscape(d.symbology)} · Checksum: <strong style="color:${d.checksum_valid ? '#15803d' : '#b91c1c'}">${supplierEscape(d.checksum_status)}</strong></div>
+            <div style="margin-top:3px;">Input Cadence: <strong>${d.is_hardware_burst ? 'Hardware HID Burst' : 'Manual/Probe'}</strong> (${d.avg_keystroke_interval_ms !== null ? d.avg_keystroke_interval_ms + 'ms avg' : 'direct'}) · Catalog: <strong>${d.catalog_matched && d.product ? supplierEscape(capitalize(d.product.name)) + ' (Stock ' + d.product.stock + ')' : 'Unmatched'}</strong></div>
+          `;
+        }
+        adminScannerDiagHistory.unshift(d);
+        adminScannerDiagHistory = adminScannerDiagHistory.slice(0, 8);
+        const tbody = document.getElementById('admin-scanner-test-tbody');
+        if (tbody) {
+          tbody.innerHTML = adminScannerDiagHistory.map(r => `<tr>
+            <td style="font-family:monospace;font-size:11px;font-weight:700;">${supplierEscape(r.code)}</td>
+            <td style="font-size:11px;">${supplierEscape(r.symbology)} (${supplierEscape(r.checksum_status)})</td>
+            <td style="font-size:11px;">${r.avg_keystroke_interval_ms !== null ? r.avg_keystroke_interval_ms + 'ms' : 'Probe'}</td>
+            <td style="font-size:11px;">${r.catalog_matched && r.product ? supplierEscape(capitalize(r.product.name)) : '—'}</td>
+          </tr>`).join('');
+        }
+      } catch (e) {}
+    }
+
+    function runAdminScannerSyntheticBurst() {
+      const name = document.getElementById('lbl-product-select')?.value;
+      const item = allItems.find(i => i.name === name) || allItems[0];
+      const code = (item && (item.barcode || item.sku)) || '8900000000012';
+      const intervals = Array.from({length: Math.max(1, code.length - 1)}, () => 12);
+      const inp = document.getElementById('admin-scanner-test-input');
+      if (inp) inp.value = code;
+      runAdminScannerDiagnostic(code, intervals);
+    }
+
+    function scanPreviewIntoTester() {
+      const name = document.getElementById('lbl-product-select')?.value;
+      const item = allItems.find(i => i.name === name);
+      if (!item) return;
+      const code = item.barcode || item.sku || item.name;
+      runAdminScannerDiagnostic(code, Array.from({length: Math.max(1, code.length - 1)}, () => 14));
+    }
+
+    function setupAdminScannerDiag() {
+      const inp = document.getElementById('admin-scanner-test-input');
+      if (!inp) return;
+      inp.addEventListener('keydown', (e) => {
+        const now = Date.now();
+        const diff = now - adminScanLastTime;
+        adminScanLastTime = now;
+        if (diff > 80) { adminScanBuffer = ''; adminScanIntervals = []; }
+        else if (e.key.length === 1 && adminScanBuffer.length > 0) { adminScanIntervals.push(diff); }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          const val = inp.value.trim();
+          const intervals = adminScanIntervals.slice();
+          adminScanBuffer = ''; adminScanIntervals = [];
+          if (val) {
+            inp.value = '';
+            runAdminScannerDiagnostic(val, intervals);
+          }
+        } else if (e.key.length === 1) {
+          adminScanBuffer += e.key;
+        }
+      });
+    }
+
     /* ── Init ── */
-    loadItems();
+    loadItems().then(() => populateBarcodeLabelProductSelect());
     loadDashboard();
     loadSuppliers();
-    loadPurchaseOrders();
+    loadPurchaseOrders().then(() => loadSupplierPayments());
     loadStockHistory();
     loadBatches();
     loadGstConfig();
@@ -4999,6 +5583,7 @@
     loadUpiTransactions();
     loadEmailConfig();
     loadEmailLogs();
+    setupAdminScannerDiag();
   </script>
 
   <style>

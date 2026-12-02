@@ -155,6 +155,18 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **Configurable Transport (`/api/admin/email/config`, `/api/admin/email/logs`, `/api/admin/email/test`)**: Supports live SMTP with TLS/SSL (`smtplib`) as well as persistent local `outbox_sandbox` MIME `.eml` generation in `data/outbox/` for zero-network inspection and auditing.
 - **Rich MIME HTML + Attached Tax Invoice (`POST /api/invoices/<id>/send-email`)**: Automatically dispatches itemized GST Tax Invoices on successful `/api/checkout` when `auto_send_on_checkout` is enabled, or on-demand from Cashier POS and Admin Invoices ledger with full RBAC checks and database audit logs (`EmailDeliveryLog`).
 
+### 20. 🏷️ Barcode Label Printing Studio (`barcode_engine.py`)
+- **Zero-Dependency SVG Vector Barcodes (`GET /api/admin/barcode/svg/<id>`)**: Encodes valid 13-digit ISO/IEC 15420 **EAN-13** barcodes with full L/G/R parity tables, and falls back automatically to **Code-128B** for alphanumeric SKUs and batch numbers.
+- **Printable Sticker & Shelf Label Sheets (`GET /api/admin/barcode/labels/html`)**: Supports both **A4 3-Column Sticky Label Grids** and **Thermal 50×25mm Continuous Rolls** displaying store name, MRP (`₹`), product title, scannable vector barcode, SKU, Batch/Lot #, and Expiry Date.
+
+### 21. 🔫 Physical Barcode Scanner Calibration & Diagnostic Testing
+- **Hardware HID Keystroke Burst Telemetry (`POST /api/barcode/scanner-test`)**: Measures keystroke arrival cadence (`<=80ms` avg interval = USB/Bluetooth HID scanner burst vs manual typing), validates EAN-13 check digits (`INVALID_CHECKSUM` detection), and verifies catalog/batch readiness.
+- **Safe Calibration Sandboxes**: Dedicated **Physical Barcode Scanner Test Modal** in Cashier POS (isolated so diagnostic scans never ring onto an active customer receipt) and **Barcode Label Printing & Physical Scanner Test Studio** in Admin.
+
+### 22. 🧾 Inventory & Purchasing: Supplier Payment Tracking (Accounts Payable)
+- **Accounts Payable Ledger (`SupplierPayment` model, `SPAY-...` vouchers)**: Tracks vendor settlements via NEFT/RTGS, UPI, Cheque, Cash, Card, or Credit Notes in exact `Decimal` & integer paise (`GET/POST /api/admin/supplier-payments`, `PUT /api/admin/supplier-payments/<id>`, `POST /api/admin/purchase-orders/<id>/pay`).
+- **PO Balance Reconciliation & Overpayment Guard**: Enriches Purchase Orders with `total_cost`, `paid_amount`, `balance_due`, and `payment_status` (`unpaid` / `partial` / `paid`), prevents accidental overpayment beyond remaining PO balance, supports pending cheque settlement, and exports multi-sheet Payables Excel workbooks (`?report_type=supplier_payments`).
+
 ---
 
 ## 📁 Project Structure
@@ -164,10 +176,11 @@ Grossary-Management-python-main/
 ├── app.py                  # Core Flask web application & API routing
 ├── database.py             # SQLAlchemy models, SQLite configuration, Decimal engine & migrations
 ├── xlsx_exporter.py        # Zero-dependency native OOXML multi-sheet Excel (.xlsx) generator
+├── barcode_engine.py       # Zero-dependency EAN-13 & Code-128B SVG barcode & print sheet engine
 ├── run_tests.py            # Zero-dependency universal test runner
 ├── standalone_flask_shim.py# Standard-library Flask API emulator for inspection environments
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 29-test automated test suite
+├── test_system.py          # Comprehensive 30-test automated test suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── .secret_key         # Cryptographically generated session secret key (auto-generated)
@@ -236,7 +249,7 @@ python run_tests.py
 python -m unittest test_system.py
 ```
 
-### Test Coverage (29 Comprehensive Tests)
+### Test Coverage (30 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -266,6 +279,7 @@ python -m unittest test_system.py
 27. `test_27_productwise_profit_analysis_and_periodic_reports`: Verifies SKU-level profit analysis, margin filtering, dead-stock classification, and Daily/Weekly/Monthly financial report rollups with exact paise invariants.
 28. `test_28_expense_management_and_refund_cancellations`: Verifies enhanced expense CRUD/status approvals, partial/full refunds with restock/damaged stock toggles, sequential credit notes (`CN-...`), customer self-cancellation, over-refund protection, and RBAC guards.
 29. `test_29_excel_export_upi_gateway_and_invoice_email`: Verifies native multi-sheet OOXML `.xlsx` report generation (`pnl`, `product_profit`, `financial_report`, `expenses`, `refunds`, `gst`, `inventory`, `full_financial_pack`), UPI gateway configuration/masking, NPCI `upi://pay` intent creation, HMAC-SHA256 & webhook verification, replay-safe checkout linkage, refund status sync, automated checkout invoice emails, MIME `.eml` attachments, and RBAC protections.
+30. `test_30_barcode_labels_scanner_testing_and_supplier_payments`: Verifies EAN-13 & Code-128B vector SVG generation, printable A4/thermal barcode label sheets, physical HID keystroke-burst scanner diagnostics with checksum validation, and Supplier Payment Tracking (partial/full PO settlements, pending cheque clearance, overpayment rejection, vendor balances, and Excel payables export).
 
 ---
 
