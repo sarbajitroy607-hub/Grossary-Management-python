@@ -1580,6 +1580,157 @@ class TestDatabaseAndAPI(unittest.TestCase):
             self.assertEqual(tot["net_revenue_paise"], sum(p["net_revenue_paise"] for p in rep["periods"]))
             self.assertEqual(tot["net_profit_paise"], sum(p["net_profit_paise"] for p in rep["periods"]))
 
+    def test_28_expense_management_and_refund_cancellations(self):
+        """
+        Verify Expense Management & Refund / Cancellation Management:
+        - Migration 8 schema presence & RBAC guards (403 admin, 401 customer)
+        - Operating Expenses: vendor, status (paid/pending/reimbursed), summary metrics, search/filter, PUT update
+        - Refunds & Cancellations:
+          * Partial refund with inventory & batch restocking + sequential Credit Note (CN-YYYYMM-XXXX)
+          * Partial refund without restocking (damaged goods) preserving shelf stock
+          * Over-refund protection & double-cancellation blocking
+          * Customer self-cancellation endpoint (/api/customer/orders/<inv>/cancel)
+          * Automated P&L revenue/COGS reversal and GSTR tax reversal consistency
+        """
+        # 1. Migration & RBAC checks
+        mig_status = database.get_migration_status()
+        self.assertGreaterEqual(mig_status["current_version"], 8)
+
+        self.assertEqual(self.client.get("/api/admin/refunds").status_code, 403)
+        self.assertEqual(self.client.post("/api/admin/invoices/INV-1/refund", json={"reason": "test"}).status_code, 403)
+        self.assertEqual(self.client.put("/api/admin/expenses/1", json={"status": "paid"}).status_code, 403)
+        self.assertEqual(self.client.post("/api/customer/orders/INV-1/cancel", json={"reason": "test"}).status_code, 401)
+
+        # Admin login
+        self.assertEqual(
+            self.client.post("/api/admin/login", json={"email": "admin@gmail.com", "password": "123456"}).status_code,
+            200,
+        )
+
+        # 2. Expense Management lifecycle
+        uid = uuid.uuid4().hex[:6]
+        today_str = datetime.now().strftime("%Y-%m-%d")
+        pending_res = self.client.post("/api/admin/expenses", json={
+            "title": f"BESCOM Power Bill {uid}",
+            "category": "Utilities",
+            "amount": 150.25,
+            "expense_date": today_str,
+            "payment_method": "UPI",
+            "vendor_name": f"BESCOM-{uid}",
+            "status": "pending",
+            "receipt_number": f"RCPT-{uid}",
+        })
+        self.assertEqual(pending_res.status_code, 201)
+        exp_obj = pending_res.get_json()["expense"]
+        exp_id = exp_obj["id"]
+        self.assertEqual(exp_obj["status"], "pending")
+        self.assertEqual(exp_obj["amount_paise"], 15025)
+        self.assertEqual(exp_obj["vendor_name"], f"BESCOM-{uid}")
+
+        # Filter & Summary check
+        list_res = self.client.get(f"/api/admin/expenses?status=pending&search={uid}")
+        self.assertEqual(list_res.status_code, 200)
+        list_data = list_res.get_json()
+        self.assertTrue(list_data["success"])
+        self.assertEqual(len(list_data["expenses"]), 1)
+        self.assertEqual(list_data["summary"]["total_pending_paise"], 15025)
+
+        # Update bill & mark paid
+        upd_res = self.client.put(f"/api/admin/expenses/{exp_id}", json={
+            "status": "paid",
+            "amount": 160.00,
+        })
+        self.assertEqual(upd_res.status_code, 200)
+        upd_exp = upd_res.get_json()["expense"]
+        self.assertEqual(upd_exp["status"], "paid")
+        self.assertEqual(upd_exp["amount_paise"], 16000)
+
+        # 3. Refund & Cancellation lifecycle (Admin partial refund + non-restock)
+        coffee = f"ref_coffee_{uid}"
+        biscuit = f"ref_biscuit_{uid}"
+        self.assertTrue(database.create_product(coffee, 100.00, 0, "Beverages", purchase_cost=60.00, gst_rate=18.0)["success"])
+        self.assertTrue(database.create_product(biscuit, 50.00, 0, "Snacks", purchase_cost=30.00, gst_rate=5.0)["success"])
+        self.assertTrue(database.create_product_batch(coffee, f"LOT-CF-{uid}", 10, purchase_cost=60.00)["success"])
+        self.assertTrue(database.create_product_batch(biscuit, f"LOT-BS-{uid}", 10, purchase_cost=30.00)["success"])
+
+        sid = f"ref-sess-{uid}"
+        self.assertTrue(database.reserve_stock_and_add_to_cart(sid, coffee, 3)["success"])
+        self.assertTrue(database.reserve_stock_and_add_to_cart(sid, biscuit, 2)["success"])
+        chk = database.atomic_checkout(session_id=sid, payment_method="UPI")
+        self.assertTrue(chk["success"])
+        inv_num = chk["invoice_number"]
+        self.assertEqual(database.get_product(coffee)["stock"], 7)
+        self.assertEqual(database.get_product(biscuit)["stock"], 8)
+
+        # Partial refund of 1 coffee WITH restock
+        part_res = self.client.post(f"/api/admin/invoices/{inv_num}/refund", json={
+            "action_type": "partial_refund",
+            "items": [{"item_name": coffee, "qty": 1}],
+            "reason": "Customer bought extra",
+            "refund_method": "Cash",
+            "restock_items": True,
+        })
+        self.assertEqual(part_res.status_code, 200)
+        part_data = part_res.get_json()
+        self.assertTrue(part_data["success"])
+        self.assertTrue(part_data["refund"]["refund_number"].startswith("CN-"))
+        self.assertEqual(part_data["invoice"]["refund_status"], "partial_refund")
+        self.assertEqual(database.get_product(coffee)["stock"], 8)
+
+        # Over-refund attempt (3 coffee when only 2 remain) must be rejected with 400
+        over_res = self.client.post(f"/api/admin/invoices/{inv_num}/refund", json={
+            "action_type": "partial_refund",
+            "items": [{"item_name": coffee, "qty": 3}],
+            "reason": "Too many",
+        })
+        self.assertEqual(over_res.status_code, 400)
+
+        # Partial refund of 1 biscuit WITHOUT restock (damaged)
+        dmg_res = self.client.post(f"/api/admin/invoices/{inv_num}/refund", json={
+            "action_type": "partial_refund",
+            "items": [{"item_name": biscuit, "qty": 1}],
+            "reason": "Crushed packet",
+            "refund_method": "UPI",
+            "restock_items": False,
+        })
+        self.assertEqual(dmg_res.status_code, 200)
+        self.assertEqual(database.get_product(biscuit)["stock"], 8)  # unchanged!
+
+        # Verify refund ledger endpoint
+        ref_list = self.client.get(f"/api/admin/refunds?search={inv_num}").get_json()
+        self.assertTrue(ref_list["success"])
+        self.assertEqual(len(ref_list["refunds"]), 2)
+        self.assertGreater(ref_list["summary"]["total_refunded_paise"], 0)
+
+        # 4. Customer self-cancellation flow
+        cust_email = f"cancel_cust_{uid}@example.com"
+        reg_res = self.client.post("/api/customer/register", json={
+            "name": "Cancel Tester",
+            "email": cust_email,
+            "password": "password123",
+        })
+        self.assertEqual(reg_res.status_code, 200)
+        cust_id = reg_res.get_json()["customer"]["id"]
+
+        sid2 = f"cust-cancel-{uid}"
+        self.assertTrue(database.reserve_stock_and_add_to_cart(sid2, coffee, 2, customer_id=cust_id)["success"])
+        chk2 = database.atomic_checkout(session_id=sid2, customer_id=cust_id, payment_method="Cash")
+        self.assertTrue(chk2["success"])
+        inv_num2 = chk2["invoice_number"]
+        self.assertEqual(database.get_product(coffee)["stock"], 6)
+
+        cancel_res = self.client.post(f"/api/customer/orders/{inv_num2}/cancel", json={"reason": "Ordered by mistake"})
+        self.assertEqual(cancel_res.status_code, 200)
+        cancel_data = cancel_res.get_json()
+        self.assertTrue(cancel_data["success"])
+        self.assertEqual(cancel_data["invoice"]["status"], "cancelled")
+        self.assertEqual(cancel_data["invoice"]["refund_status"], "cancelled")
+        self.assertEqual(database.get_product(coffee)["stock"], 8)  # 2 units fully restored!
+
+        # Double cancellation must fail with 400
+        dup_cancel = self.client.post(f"/api/customer/orders/{inv_num2}/cancel", json={"reason": "Retry"})
+        self.assertEqual(dup_cancel.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

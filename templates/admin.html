@@ -204,6 +204,12 @@
         <a href="#periodic-financial-reports" class="nav-link" onclick="document.getElementById('periodic-financial-reports').scrollIntoView({behavior:'smooth'}); return false;">
           <span class="material-icons">date_range</span> Financial Reports (D/W/M)
         </a>
+        <a href="#expense-management" class="nav-link" onclick="document.getElementById('expense-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">payments</span> Expense Management
+        </a>
+        <a href="#refund-management" class="nav-link" onclick="document.getElementById('refund-management').scrollIntoView({behavior:'smooth'}); return false;">
+          <span class="material-icons">assignment_return</span> Refunds &amp; Cancellations
+        </a>
       </nav>
     </div>
     <div>
@@ -1051,6 +1057,184 @@
         </div>
       </section>
 
+      <!-- ═══ EXPENSE MANAGEMENT HUB ═══ -->
+      <section class="table-card mb-lg" id="expense-management" style="margin-top:var(--space-lg);">
+        <div class="table-header" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="table-title">Expense Management &amp; Accounts Payable</div>
+              <span class="badge" style="background:#fef3c7;color:#b45309;font-weight:700;font-size:10.5px;">OPEX CONTROL</span>
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Track paid overhead, pending vendor bills, staff reimbursements, receipts, and category spending caps
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="exportExpensesCsv()">
+              <span class="material-icons">download</span> Export Expenses CSV
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadExpenseManagement()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openExpenseModal()">
+              <span class="material-icons">add_circle</span> Record Expense
+            </button>
+          </div>
+        </div>
+
+        <!-- Expense KPI Summary -->
+        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);">Total Recorded Expenses</div>
+            <div style="font-size:18px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="exp-kpi-total">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;" id="exp-kpi-count-sub">0 entries filtered</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);">Paid &amp; Settled</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="exp-kpi-paid">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;" id="exp-kpi-reimb-sub">Reimbursed: ₹0.00</div>
+          </div>
+          <div style="border:1px solid #fde68a;border-radius:10px;padding:12px;background:#fffbeb;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#b45309;">Pending Payable Bills</div>
+            <div style="font-size:18px;font-weight:800;color:#b45309;margin-top:4px;" id="exp-kpi-pending">₹0.00</div>
+            <div style="font-size:10.5px;color:#b45309;font-weight:700;margin-top:2px;" id="exp-kpi-pending-sub">0 pending approval</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#0284c7;">Top Expense Category</div>
+            <div style="font-size:15px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="exp-kpi-top-cat">—</div>
+            <div style="font-size:10.5px;color:#0284c7;font-weight:700;margin-top:2px;" id="exp-kpi-top-sub">0.0% of spend</div>
+          </div>
+        </div>
+
+        <!-- Expense Filters -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:10px var(--space-lg);display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="exp-filter-search" class="form-input" placeholder="Search title, vendor, receipt #…" oninput="loadExpenseManagement()" style="width:220px;font-size:12px;"/>
+          <select id="exp-filter-category" class="form-input form-select" onchange="loadExpenseManagement()" style="width:auto;font-size:12px;">
+            <option value="">All Categories</option>
+            <option value="Rent">Rent</option>
+            <option value="Salaries & Wages">Salaries &amp; Wages</option>
+            <option value="Utilities">Utilities</option>
+            <option value="Transport & Delivery">Transport &amp; Delivery</option>
+            <option value="Packaging">Packaging</option>
+            <option value="Marketing">Marketing</option>
+            <option value="Maintenance">Maintenance</option>
+            <option value="Miscellaneous">Miscellaneous</option>
+          </select>
+          <select id="exp-filter-status" class="form-input form-select" onchange="loadExpenseManagement()" style="width:auto;font-size:12px;">
+            <option value="">All Statuses</option>
+            <option value="paid">Paid</option>
+            <option value="pending">Pending Bill</option>
+            <option value="reimbursed">Reimbursed</option>
+          </select>
+          <input type="date" id="exp-filter-start" class="form-input" onchange="loadExpenseManagement()" style="width:auto;font-size:12px;padding:5px 8px;"/>
+          <span style="font-size:12px;color:var(--outline);">to</span>
+          <input type="date" id="exp-filter-end" class="form-input" onchange="loadExpenseManagement()" style="width:auto;font-size:12px;padding:5px 8px;"/>
+          <button class="btn btn-ghost btn-sm" onclick="resetExpenseFilters()" style="font-size:11px;">Reset</button>
+        </div>
+
+        <div style="overflow-x:auto;max-height:360px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Description &amp; Vendor</th>
+                <th>Category</th>
+                <th>Status</th>
+                <th>Payment Mode</th>
+                <th>Receipt / Ref</th>
+                <th style="text-align:right;">Amount</th>
+                <th style="text-align:right;">Actions</th>
+              </tr>
+            </thead>
+            <tbody id="exp-mgmt-body">
+              <tr><td colspan="8" style="text-align:center;padding:28px;color:var(--outline);">Loading expenses…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <!-- ═══ REFUND & CANCELLATION MANAGEMENT ═══ -->
+      <section class="table-card mb-lg" id="refund-management" style="margin-top:var(--space-lg);">
+        <div class="table-header" style="flex-wrap:wrap;gap:12px;">
+          <div>
+            <div style="display:flex;align-items:center;gap:8px;">
+              <div class="table-title">Refund &amp; Cancellation Management (Credit Notes)</div>
+              <span class="badge" style="background:#fee2e2;color:#b91c1c;font-weight:700;font-size:10.5px;">RETURNS &amp; GST REVERSALS</span>
+            </div>
+            <div style="font-size:11px;color:var(--outline);margin-top:2px;">
+              Atomic invoice cancellations, partial/full item returns, inventory restock toggles, GST credit notes &amp; P&amp;L reversals
+            </div>
+          </div>
+          <div style="display:flex;gap:8px;flex-wrap:wrap;">
+            <button class="btn btn-secondary btn-sm" onclick="exportRefundsCsv()">
+              <span class="material-icons">download</span> Export Refunds CSV
+            </button>
+            <button class="btn btn-secondary btn-sm" onclick="loadRefunds()">
+              <span class="material-icons">refresh</span> Refresh
+            </button>
+            <button class="btn btn-primary btn-sm" onclick="openRefundModal('')">
+              <span class="material-icons">assignment_return</span> Process Refund / Cancel
+            </button>
+          </div>
+        </div>
+
+        <!-- Refund KPI Strip -->
+        <div style="display:grid;grid-template-columns:repeat(4, 1fr);gap:12px;padding:var(--space-md) var(--space-lg);background:#fff;border-top:1px solid #e2e8f0;">
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--outline);">Total Credit Notes</div>
+            <div style="font-size:18px;font-weight:800;color:var(--on-surface);margin-top:4px;" id="ref-kpi-count">0</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;" id="ref-kpi-split-sub">0 cancel · 0 partial · 0 full</div>
+          </div>
+          <div style="border:1px solid #fecaca;border-radius:10px;padding:12px;background:#fef2f2;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#b91c1c;">Total Refunded Value</div>
+            <div style="font-size:18px;font-weight:800;color:#b91c1c;margin-top:4px;" id="ref-kpi-amount">₹0.00</div>
+            <div style="font-size:10.5px;color:#b91c1c;margin-top:2px;">Customer payouts &amp; reversals</div>
+          </div>
+          <div style="border:1px solid #e2e8f0;border-radius:10px;padding:12px;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:#0284c7;">GST Tax Reversed</div>
+            <div style="font-size:18px;font-weight:800;color:#0284c7;margin-top:4px;" id="ref-kpi-tax">₹0.00</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;">Deducted from GSTR liability</div>
+          </div>
+          <div style="border:1px solid #bbf7d0;border-radius:10px;padding:12px;background:#f0fdf4;">
+            <div style="font-size:10.5px;font-weight:700;text-transform:uppercase;color:var(--primary);">Units Handled</div>
+            <div style="font-size:18px;font-weight:800;color:var(--primary);margin-top:4px;" id="ref-kpi-units">0</div>
+            <div style="font-size:10.5px;color:var(--outline);margin-top:2px;">Items processed via returns</div>
+          </div>
+        </div>
+
+        <!-- Refund Filters -->
+        <div style="background:#f8fafc;border-top:1px solid #e2e8f0;border-bottom:1px solid #e2e8f0;padding:10px var(--space-lg);display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+          <input type="text" id="ref-filter-search" class="form-input" placeholder="Search Credit Note #, Invoice #, Customer, Reason…" oninput="loadRefunds()" style="width:280px;font-size:12px;"/>
+          <select id="ref-filter-type" class="form-input form-select" onchange="loadRefunds()" style="width:auto;font-size:12px;">
+            <option value="">All Action Types</option>
+            <option value="full_cancellation">Full Cancellation</option>
+            <option value="partial_refund">Partial Refund</option>
+            <option value="full_refund">Full Refund</option>
+          </select>
+        </div>
+
+        <div style="overflow-x:auto;max-height:360px;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>Credit Note #</th>
+                <th>Date</th>
+                <th>Invoice # &amp; Customer</th>
+                <th>Action Type</th>
+                <th>Items Returned</th>
+                <th>Inventory</th>
+                <th style="text-align:right;">GST Reversed</th>
+                <th style="text-align:right;">Total Refunded</th>
+                <th>Reason &amp; Actor</th>
+              </tr>
+            </thead>
+            <tbody id="refunds-body">
+              <tr><td colspan="9" style="text-align:center;padding:28px;color:var(--outline);">Loading refund &amp; cancellation ledger…</td></tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
     </div>
   </div>
 
@@ -1514,20 +1698,21 @@
     </div>
   </div>
 
-  <!-- ═══ RECORD OPERATING EXPENSE MODAL ═══ -->
+  <!-- ═══ RECORD / EDIT OPERATING EXPENSE MODAL ═══ -->
   <div class="modal-overlay" id="expense-modal">
-    <div class="modal" style="max-width:540px;">
+    <div class="modal" style="max-width:580px;">
       <button class="modal-close" onclick="closeExpenseModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
       <div style="display:flex;align-items:center;gap:12px;margin-bottom:20px;">
         <div style="width:42px;height:42px;border-radius:10px;background:#fef3c7;display:flex;align-items:center;justify-content:center;">
           <span class="material-icons" style="color:#b45309;font-size:22px;">receipt</span>
         </div>
         <div>
-          <div class="modal-title" style="margin-bottom:0;">Record Operating Expense</div>
-          <div style="font-size:12px;color:var(--outline);">Track store overhead for Net Profit &amp; Loss reporting</div>
+          <div class="modal-title" style="margin-bottom:0;" id="exp-modal-title">Record Operating Expense</div>
+          <div style="font-size:12px;color:var(--outline);">Track store overhead, vendor bills &amp; payment statuses</div>
         </div>
       </div>
-      <div style="display:flex;flex-direction:column;gap:14px;">
+      <input type="hidden" id="exp-edit-id"/>
+      <div style="display:flex;flex-direction:column;gap:13px;">
         <div class="form-group">
           <label class="form-label">Expense Description <span style="color:var(--error);">*</span></label>
           <input class="form-input" id="exp-title" placeholder="e.g., Monthly Shop Rent, Electricity Bill, Packaging Rolls" maxlength="150"/>
@@ -1551,7 +1736,7 @@
             <input class="form-input" id="exp-amount" type="number" min="0.01" step="0.01" placeholder="0.00"/>
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
           <div class="form-group">
             <label class="form-label">Expense Date <span style="color:var(--error);">*</span></label>
             <input class="form-input" id="exp-date" type="date"/>
@@ -1565,14 +1750,34 @@
               <option value="Card">Card</option>
             </select>
           </div>
+          <div class="form-group">
+            <label class="form-label">Bill Status</label>
+            <select class="form-input form-select" id="exp-status">
+              <option value="paid">Paid</option>
+              <option value="pending">Pending Bill</option>
+              <option value="reimbursed">Reimbursed</option>
+            </select>
+          </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Reference / Voucher # (Optional)</label>
-          <input class="form-input" id="exp-ref" placeholder="e.g., BILL-Nov26, VOUCH-104" maxlength="100"/>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Vendor / Payee Name</label>
+            <input class="form-input" id="exp-vendor" placeholder="e.g., BESCOM, Property Owner, Staff" maxlength="120"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Receipt / Voucher #</label>
+            <input class="form-input" id="exp-receipt" placeholder="e.g., REC-2026-89" maxlength="80"/>
+          </div>
         </div>
-        <div class="form-group">
-          <label class="form-label">Notes (Optional)</label>
-          <input class="form-input" id="exp-notes" placeholder="Additional audit notes" maxlength="255"/>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Reference (Optional)</label>
+            <input class="form-input" id="exp-ref" placeholder="e.g., VOUCH-104" maxlength="100"/>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Notes (Optional)</label>
+            <input class="form-input" id="exp-notes" placeholder="Additional audit notes" maxlength="255"/>
+          </div>
         </div>
         <div id="exp-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
           <span class="material-icons" style="font-size:16px;">error_outline</span>
@@ -1580,6 +1785,80 @@
         </div>
         <button class="btn btn-primary btn-full btn-lg" id="exp-save-btn" onclick="saveExpense()">
           <span class="material-icons">save</span> Save Operating Expense
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ═══ PROCESS REFUND / CANCELLATION MODAL ═══ -->
+  <div class="modal-overlay" id="refund-modal">
+    <div class="modal" style="max-width:660px;max-height:90vh;display:flex;flex-direction:column;overflow:hidden;">
+      <button class="modal-close" onclick="closeRefundModal()"><span class="material-icons" style="font-size:18px;">close</span></button>
+      <div style="display:flex;align-items:center;gap:12px;margin-bottom:16px;">
+        <div style="width:42px;height:42px;border-radius:10px;background:#fee2e2;display:flex;align-items:center;justify-content:center;">
+          <span class="material-icons" style="color:#b91c1c;font-size:22px;">assignment_return</span>
+        </div>
+        <div>
+          <div class="modal-title" style="margin-bottom:0;">Process Invoice Refund or Cancellation</div>
+          <div style="font-size:12px;color:var(--outline);">Issue a GST Credit Note, adjust revenue &amp; COGS, and optionally restore stock</div>
+        </div>
+      </div>
+      <div style="flex:1;overflow-y:auto;padding-right:4px;display:flex;flex-direction:column;gap:13px;">
+        <div style="display:flex;gap:8px;align-items:flex-end;">
+          <div class="form-group" style="flex:1;">
+            <label class="form-label">Invoice Number <span style="color:var(--error);">*</span></label>
+            <input class="form-input" id="ref-invoice-number" placeholder="e.g., INV-202612-0001"/>
+          </div>
+          <button class="btn btn-secondary" onclick="fetchInvoiceForRefund()" style="height:40px;">
+            <span class="material-icons" style="font-size:16px;">search</span> Load Invoice
+          </button>
+        </div>
+
+        <div id="ref-invoice-preview" style="display:none;background:#f8fafc;border:1px solid #e2e8f0;border-radius:10px;padding:12px;font-size:12px;"></div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+          <div class="form-group">
+            <label class="form-label">Action Type</label>
+            <select class="form-input form-select" id="ref-action-type" onchange="toggleRefundActionMode()">
+              <option value="full_cancellation">Full Order Cancellation (100% Reversal)</option>
+              <option value="full_refund">Full Refund (100% Return)</option>
+              <option value="partial_refund">Partial Item Return / Refund</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label class="form-label">Refund Payment Method</label>
+            <select class="form-input form-select" id="ref-method">
+              <option value="Original Mode">Original Mode</option>
+              <option value="Cash">Cash</option>
+              <option value="UPI">UPI</option>
+              <option value="Card">Card</option>
+              <option value="Store Credit">Store Credit</option>
+            </select>
+          </div>
+        </div>
+
+        <div id="ref-partial-items-box" style="display:none;border:1px solid #e2e8f0;border-radius:10px;padding:10px;background:#fff;">
+          <div style="font-size:11.5px;font-weight:700;margin-bottom:8px;">Select Items &amp; Quantities to Refund</div>
+          <div id="ref-partial-items-list" style="display:flex;flex-direction:column;gap:8px;font-size:12px;"></div>
+        </div>
+
+        <div class="form-group">
+          <label class="form-label">Reason for Refund / Cancellation <span style="color:var(--error);">*</span></label>
+          <input class="form-input" id="ref-reason" placeholder="e.g., Customer changed mind, Damaged packaging, Wrong item" maxlength="255"/>
+        </div>
+
+        <label style="display:flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;background:#f0fdf4;border:1px solid #bbf7d0;padding:10px 12px;border-radius:8px;color:#166534;">
+          <input type="checkbox" id="ref-restock" checked style="width:16px;height:16px;"/>
+          Restore returned units back to active store inventory &amp; batches (uncheck for spoiled/damaged goods)
+        </label>
+
+        <div id="ref-error" class="error-msg hidden" style="background:var(--error-container);border:1px solid #f9a8a8;border-radius:10px;padding:10px 14px;font-size:12px;font-weight:600;color:#7f1d1d;display:flex;align-items:center;gap:6px;">
+          <span class="material-icons" style="font-size:16px;">error_outline</span>
+          <span id="ref-error-text"></span>
+        </div>
+
+        <button class="btn btn-primary btn-full btn-lg" id="ref-submit-btn" onclick="submitRefundOrCancel()" style="background:#b91c1c;">
+          <span class="material-icons">assignment_return</span> Confirm &amp; Issue Credit Note
         </button>
       </div>
     </div>
@@ -2976,13 +3255,23 @@
         const typeBadge = isB2B
           ? '<span class="badge" style="background:#e0e7ff;color:#4338ca;font-weight:700;">B2B Tax Invoice</span>'
           : '<span class="badge" style="background:#f1f5f9;color:#475569;">B2C Retail</span>';
+        const refStatus = inv.refund_status || 'none';
+        let stBadge = '';
+        if (inv.status === 'cancelled' || refStatus === 'cancelled') {
+          stBadge = '<span class="badge badge-error" style="font-size:9.5px;margin-top:3px;display:inline-block;">CANCELLED</span>';
+        } else if (inv.status === 'refunded' || refStatus === 'full_refund') {
+          stBadge = '<span class="badge badge-error" style="font-size:9.5px;margin-top:3px;display:inline-block;">REFUNDED</span>';
+        } else if (refStatus === 'partial_refund') {
+          stBadge = `<span class="badge badge-warning" style="font-size:9.5px;margin-top:3px;display:inline-block;">PARTIAL REFUND (₹${(inv.refunded_amount || 0).toFixed(2)})</span>`;
+        }
+        const canRefund = inv.status !== 'cancelled' && refStatus !== 'full_refund' && refStatus !== 'cancelled';
         const dateStr = inv.created_at ? new Date(inv.created_at).toLocaleString('en-IN', { dateStyle:'short', timeStyle:'short' }) : '—';
         const recipient = isB2B
           ? `<div><strong>${inv.customer_name || 'Business Client'}</strong><div style="font-family:monospace;font-size:10.5px;color:var(--outline);">${inv.customer_gstin || ''}</div></div>`
           : `<div>${inv.customer_name || 'Consumer (B2C)'}</div>`;
 
         return `<tr>
-          <td><strong style="font-family:monospace;color:var(--primary);">${inv.invoice_number}</strong></td>
+          <td><strong style="font-family:monospace;color:var(--primary);">${inv.invoice_number}</strong><div>${stBadge}</div></td>
           <td style="font-size:11.5px;color:var(--outline);">${dateStr}</td>
           <td>${recipient}</td>
           <td>${typeBadge}</td>
@@ -2992,13 +3281,14 @@
           <td style="color:#7c3aed;">₹${(inv.igst_amount || 0).toFixed(2)}</td>
           <td style="font-weight:700;color:var(--on-surface);">₹${(inv.grand_total || 0).toFixed(2)}</td>
           <td>
-            <div style="display:flex;gap:6px;">
+            <div style="display:flex;gap:6px;flex-wrap:wrap;">
               <button class="btn btn-secondary btn-sm" onclick="viewInvoiceModal('${inv.invoice_number}')" style="padding:4px 8px;font-size:11px;" title="View Invoice details & HSN table">
                 <span class="material-icons" style="font-size:14px;">visibility</span> View
               </button>
               <a href="/api/invoices/${encodeURIComponent(inv.invoice_number)}/html" target="_blank" class="btn btn-ghost btn-sm" style="padding:4px 8px;font-size:11px;color:var(--primary);" title="Open printable GST tax invoice">
                 <span class="material-icons" style="font-size:14px;">open_in_new</span> Print
               </a>
+              ${canRefund ? `<button class="btn btn-ghost btn-sm" onclick="openRefundModal('${inv.invoice_number}')" style="padding:4px 8px;font-size:11px;color:#b91c1c;" title="Refund or cancel this invoice"><span class="material-icons" style="font-size:14px;">assignment_return</span> Refund</button>` : ''}
             </div>
           </td>
         </tr>`;
@@ -3432,8 +3722,36 @@
     }
 
     function openExpenseModal() {
+      document.getElementById('exp-edit-id').value = '';
+      document.getElementById('exp-modal-title').textContent = 'Record Operating Expense';
+      document.getElementById('exp-title').value = '';
+      document.getElementById('exp-amount').value = '';
+      document.getElementById('exp-vendor').value = '';
+      document.getElementById('exp-receipt').value = '';
+      document.getElementById('exp-ref').value = '';
+      document.getElementById('exp-notes').value = '';
+      document.getElementById('exp-status').value = 'paid';
       const d = document.getElementById('exp-date');
-      if (d && !d.value) d.value = new Date().toISOString().slice(0, 10);
+      if (d) d.value = new Date().toISOString().slice(0, 10);
+      document.getElementById('exp-error').classList.add('hidden');
+      document.getElementById('expense-modal').classList.add('open');
+    }
+
+    function openEditExpenseModal(id) {
+      const e = allExpenseMgmtItems.find(x => x.id === id);
+      if (!e) return;
+      document.getElementById('exp-edit-id').value = e.id;
+      document.getElementById('exp-modal-title').textContent = `Edit Expense · #${e.id}`;
+      document.getElementById('exp-title').value = e.title || '';
+      document.getElementById('exp-category').value = e.category || 'Miscellaneous';
+      document.getElementById('exp-amount').value = e.amount || 0;
+      document.getElementById('exp-date').value = e.expense_date || new Date().toISOString().slice(0, 10);
+      document.getElementById('exp-payment').value = e.payment_method || 'Cash';
+      document.getElementById('exp-status').value = e.status || 'paid';
+      document.getElementById('exp-vendor').value = e.vendor_name || '';
+      document.getElementById('exp-receipt').value = e.receipt_number || '';
+      document.getElementById('exp-ref').value = e.reference || '';
+      document.getElementById('exp-notes').value = e.notes || '';
       document.getElementById('exp-error').classList.add('hidden');
       document.getElementById('expense-modal').classList.add('open');
     }
@@ -3443,11 +3761,15 @@
     }
 
     async function saveExpense() {
+      const editId = document.getElementById('exp-edit-id').value.trim();
       const title = document.getElementById('exp-title').value.trim();
       const category = document.getElementById('exp-category').value;
       const amount = parseFloat(document.getElementById('exp-amount').value);
       const expenseDate = document.getElementById('exp-date').value;
       const paymentMethod = document.getElementById('exp-payment').value;
+      const status = document.getElementById('exp-status').value;
+      const vendorName = document.getElementById('exp-vendor').value.trim();
+      const receiptNumber = document.getElementById('exp-receipt').value.trim();
       const reference = document.getElementById('exp-ref').value.trim();
       const notes = document.getElementById('exp-notes').value.trim();
       const errBox = document.getElementById('exp-error');
@@ -3463,22 +3785,33 @@
       btn.innerHTML = '<span class="material-icons" style="animation:spin 1s linear infinite">sync</span> Saving…';
 
       try {
-        const res = await fetch('/api/admin/expenses', {
-          method: 'POST',
+        const url = editId ? `/api/admin/expenses/${editId}` : '/api/admin/expenses';
+        const method = editId ? 'PUT' : 'POST';
+        const res = await fetch(url, {
+          method,
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, category, amount, expense_date: expenseDate, payment_method: paymentMethod, reference, notes })
+          body: JSON.stringify({
+            title,
+            category,
+            amount,
+            expense_date: expenseDate,
+            payment_method: paymentMethod,
+            status,
+            vendor_name: vendorName || null,
+            receipt_number: receiptNumber || null,
+            reference: reference || null,
+            notes: notes || null
+          })
         });
         const data = await res.json();
         btn.disabled = false;
         btn.innerHTML = '<span class="material-icons">save</span> Save Operating Expense';
         if (data.success) {
-          showToast(data.message || 'Operating expense recorded.', 'success');
-          document.getElementById('exp-title').value = '';
-          document.getElementById('exp-amount').value = '';
-          document.getElementById('exp-ref').value = '';
-          document.getElementById('exp-notes').value = '';
+          showToast(data.message || 'Operating expense saved.', 'success');
           closeExpenseModal();
           loadPnlReport();
+          loadExpenseManagement();
+          loadPeriodicFinancialReport();
           loadDashboard();
         } else {
           errText.textContent = data.message || 'Failed to save expense.';
@@ -3493,13 +3826,15 @@
     }
 
     async function deleteExpense(id) {
-      if (!confirm('Delete this operating expense entry from the P&L ledger?')) return;
+      if (!confirm('Delete this operating expense entry from the ledger?')) return;
       try {
         const res = await fetch(`/api/admin/expenses/${id}`, { method: 'DELETE' });
         const data = await res.json();
         if (data.success) {
           showToast(data.message || 'Expense removed.', 'success');
           loadPnlReport();
+          loadExpenseManagement();
+          loadPeriodicFinancialReport();
           loadDashboard();
         } else {
           showToast(data.message || 'Failed to delete expense.', 'error');
@@ -3825,6 +4160,374 @@
       URL.revokeObjectURL(url);
     }
 
+    /* ── Expense Management & Refund/Cancellation Controllers ── */
+    let allExpenseMgmtItems = [];
+    let currentRefundInvoice = null;
+    let allRefundRecords = [];
+
+    function resetExpenseFilters() {
+      ['exp-filter-search', 'exp-filter-category', 'exp-filter-status', 'exp-filter-start', 'exp-filter-end'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+      });
+      loadExpenseManagement();
+    }
+
+    async function loadExpenseManagement() {
+      const search = document.getElementById('exp-filter-search') ? document.getElementById('exp-filter-search').value.trim() : '';
+      const category = document.getElementById('exp-filter-category') ? document.getElementById('exp-filter-category').value : '';
+      const status = document.getElementById('exp-filter-status') ? document.getElementById('exp-filter-status').value : '';
+      const startDate = document.getElementById('exp-filter-start') ? document.getElementById('exp-filter-start').value : '';
+      const endDate = document.getElementById('exp-filter-end') ? document.getElementById('exp-filter-end').value : '';
+
+      try {
+        const params = new URLSearchParams({ limit: '250' });
+        if (search) params.set('search', search);
+        if (category) params.set('category', category);
+        if (status) params.set('status', status);
+        if (startDate) params.set('start_date', startDate);
+        if (endDate) params.set('end_date', endDate);
+
+        const res = await fetch(`/api/admin/expenses?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Unable to load expenses');
+        allExpenseMgmtItems = data.expenses || [];
+        renderExpenseManagement(allExpenseMgmtItems, data.summary || {});
+      } catch (err) {
+        console.error('Expense management load error:', err);
+      }
+    }
+
+    function renderExpenseManagement(items, summary) {
+      document.getElementById('exp-kpi-total').textContent = fmtInr(summary.total_all);
+      document.getElementById('exp-kpi-count-sub').textContent = `${summary.entries_count || items.length} entries filtered`;
+      document.getElementById('exp-kpi-paid').textContent = fmtInr(summary.total_paid);
+      document.getElementById('exp-kpi-reimb-sub').textContent = `Reimbursed: ${fmtInr(summary.total_reimbursed)}`;
+      document.getElementById('exp-kpi-pending').textContent = fmtInr(summary.total_pending);
+      document.getElementById('exp-kpi-pending-sub').textContent = `${summary.pending_count || 0} pending approval`;
+
+      const topCat = summary.top_category;
+      document.getElementById('exp-kpi-top-cat').textContent = topCat ? topCat.category : '—';
+      document.getElementById('exp-kpi-top-sub').textContent = topCat
+        ? `${fmtInr(topCat.amount)} (${Number(topCat.share_pct || 0).toFixed(1)}%)`
+        : '0.0% of spend';
+
+      const body = document.getElementById('exp-mgmt-body');
+      if (!body) return;
+      if (!items.length) {
+        body.innerHTML = '<tr><td colspan="8" style="text-align:center;padding:28px;color:var(--outline);">No operating expenses match the selected filters.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = items.map(e => {
+        const st = (e.status || 'paid').toLowerCase();
+        const stBadge = st === 'pending'
+          ? '<span class="badge badge-warning" style="font-size:10px;">PENDING BILL</span>'
+          : (st === 'reimbursed'
+            ? '<span class="badge" style="background:#e0f2fe;color:#0369a1;font-size:10px;font-weight:700;">REIMBURSED</span>'
+            : '<span class="badge badge-success" style="font-size:10px;">PAID</span>');
+
+        return `
+          <tr>
+            <td style="font-family:monospace;font-size:11.5px;">${supplierEscape(e.expense_date)}</td>
+            <td>
+              <strong>${supplierEscape(e.title)}</strong>
+              ${e.vendor_name ? `<div style="font-size:10.5px;color:var(--outline);">Vendor: ${supplierEscape(e.vendor_name)}</div>` : ''}
+            </td>
+            <td><span class="badge badge-neutral">${supplierEscape(e.category)}</span></td>
+            <td>${stBadge}</td>
+            <td style="font-size:11.5px;">${supplierEscape(e.payment_method)}</td>
+            <td style="font-size:11px;color:var(--outline);">${supplierEscape(e.receipt_number || e.reference || '—')}</td>
+            <td style="text-align:right;font-weight:700;color:var(--error);">${fmtInr(e.amount)}</td>
+            <td style="text-align:right;">
+              <div style="display:flex;gap:4px;justify-content:flex-end;">
+                ${st === 'pending' ? `<button class="btn btn-secondary btn-sm" onclick="markExpensePaid(${e.id})" style="padding:3px 7px;font-size:10.5px;color:var(--primary);" title="Mark bill as paid"><span class="material-icons" style="font-size:13px;">check_circle</span> Paid</button>` : ''}
+                <button class="btn btn-ghost btn-sm" onclick="openEditExpenseModal(${e.id})" style="padding:4px 6px;font-size:11px;" title="Edit expense"><span class="material-icons" style="font-size:15px;">edit</span></button>
+                <button class="btn btn-ghost btn-sm" onclick="deleteExpense(${e.id})" style="color:var(--error);padding:4px 6px;font-size:11px;" title="Delete expense"><span class="material-icons" style="font-size:15px;">delete_outline</span></button>
+              </div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    async function markExpensePaid(id) {
+      try {
+        const res = await fetch(`/api/admin/expenses/${id}`, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ status: 'paid' })
+        });
+        const data = await res.json();
+        if (data.success) {
+          showToast('Expense bill marked as Paid.', 'success');
+          loadExpenseManagement();
+          loadPnlReport();
+        } else {
+          showToast(data.message || 'Unable to update status', 'error');
+        }
+      } catch (err) {
+        showToast('Network error updating expense.', 'error');
+      }
+    }
+
+    function exportExpensesCsv() {
+      if (!allExpenseMgmtItems.length) { showToast('No expenses to export.', 'error'); return; }
+      const headers = ['ID', 'Date', 'Title', 'Vendor', 'Category', 'Status', 'Payment Method', 'Receipt #', 'Reference', 'Amount (INR)', 'Notes'];
+      const rows = allExpenseMgmtItems.map(e => [
+        e.id, e.expense_date, e.title, e.vendor_name, e.category, e.status,
+        e.payment_method, e.receipt_number, e.reference, e.amount, e.notes
+      ]);
+      const csv = [headers, ...rows].map(r => r.map(c => `"${String(c || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GroceryPro-Expenses-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    async function loadRefunds() {
+      const search = document.getElementById('ref-filter-search') ? document.getElementById('ref-filter-search').value.trim() : '';
+      const actionType = document.getElementById('ref-filter-type') ? document.getElementById('ref-filter-type').value : '';
+      try {
+        const params = new URLSearchParams({ limit: '150' });
+        if (search) params.set('search', search);
+        if (actionType) params.set('action_type', actionType);
+        const res = await fetch(`/api/admin/refunds?${params.toString()}`);
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.message || 'Failed to load refunds');
+        allRefundRecords = data.refunds || [];
+        renderRefundsLedger(allRefundRecords, data.summary || {});
+      } catch (err) {
+        console.error('Refunds load error:', err);
+      }
+    }
+
+    function renderRefundsLedger(refunds, summary) {
+      document.getElementById('ref-kpi-count').textContent = summary.total_refunds_count || 0;
+      document.getElementById('ref-kpi-split-sub').textContent =
+        `${summary.full_cancellations_count || 0} cancel · ${summary.partial_refunds_count || 0} partial · ${summary.full_refunds_count || 0} full`;
+      document.getElementById('ref-kpi-amount').textContent = fmtInr(summary.total_refunded_amount);
+      document.getElementById('ref-kpi-tax').textContent = fmtInr(summary.total_tax_reversed);
+      document.getElementById('ref-kpi-units').textContent = summary.total_restocked_units || 0;
+
+      const body = document.getElementById('refunds-body');
+      if (!body) return;
+      if (!refunds.length) {
+        body.innerHTML = '<tr><td colspan="9" style="text-align:center;padding:28px;color:var(--outline);">No refunds or invoice cancellations recorded yet.</td></tr>';
+        return;
+      }
+
+      body.innerHTML = refunds.map(r => {
+        const actBadge = r.action_type === 'full_cancellation'
+          ? '<span class="badge badge-error" style="font-size:10px;">CANCELLATION</span>'
+          : (r.action_type === 'partial_refund'
+            ? '<span class="badge badge-warning" style="font-size:10px;">PARTIAL REFUND</span>'
+            : '<span class="badge" style="background:#ede9fe;color:#6d28d9;font-size:10px;font-weight:700;">FULL REFUND</span>');
+        const stockBadge = r.restock_items
+          ? '<span class="badge badge-success" style="font-size:10px;">Restocked</span>'
+          : '<span class="badge badge-neutral" style="font-size:10px;">Damaged / No Restock</span>';
+        const itemsDesc = (r.items || []).map(it => `${it.qty}× ${it.display_name || it.item_name}`).join(', ');
+        return `
+          <tr>
+            <td><strong style="font-family:monospace;color:#b91c1c;">${supplierEscape(r.refund_number)}</strong></td>
+            <td style="font-size:11px;color:var(--outline);">${supplierEscape(r.created_at)}</td>
+            <td>
+              <strong style="font-family:monospace;color:var(--primary);">${supplierEscape(r.invoice_number)}</strong>
+              <div style="font-size:10.5px;color:var(--outline);">${supplierEscape(r.customer_name)}</div>
+            </td>
+            <td>${actBadge}<div style="font-size:10px;color:var(--outline);margin-top:2px;">${supplierEscape(r.refund_method)}</div></td>
+            <td style="font-size:11.5px;">${supplierEscape(itemsDesc)}</td>
+            <td>${stockBadge}</td>
+            <td style="text-align:right;color:#0284c7;">${fmtInr(r.total_tax_refunded)}</td>
+            <td style="text-align:right;font-weight:800;color:#b91c1c;">${fmtInr(r.total_refund_amount)}</td>
+            <td style="font-size:11px;">
+              <div>${supplierEscape(r.reason)}</div>
+              <div style="font-size:10px;color:var(--outline);">By ${supplierEscape(r.processed_by)}</div>
+            </td>
+          </tr>
+        `;
+      }).join('');
+    }
+
+    function openRefundModal(invoiceNumber) {
+      currentRefundInvoice = null;
+      document.getElementById('ref-invoice-number').value = invoiceNumber || '';
+      document.getElementById('ref-reason').value = '';
+      document.getElementById('ref-action-type').value = 'full_cancellation';
+      document.getElementById('ref-restock').checked = true;
+      document.getElementById('ref-invoice-preview').style.display = 'none';
+      document.getElementById('ref-partial-items-box').style.display = 'none';
+      document.getElementById('ref-error').classList.add('hidden');
+      document.getElementById('refund-modal').classList.add('open');
+      if (invoiceNumber) {
+        fetchInvoiceForRefund();
+      }
+    }
+
+    function closeRefundModal() {
+      document.getElementById('refund-modal').classList.remove('open');
+      currentRefundInvoice = null;
+    }
+
+    async function fetchInvoiceForRefund() {
+      const invNum = document.getElementById('ref-invoice-number').value.trim();
+      const errBox = document.getElementById('ref-error');
+      const errText = document.getElementById('ref-error-text');
+      const preview = document.getElementById('ref-invoice-preview');
+      errBox.classList.add('hidden');
+
+      if (!invNum) {
+        errText.textContent = 'Enter an Invoice Number first.';
+        errBox.classList.remove('hidden');
+        return;
+      }
+
+      try {
+        const res = await fetch(`/api/invoices/${encodeURIComponent(invNum)}`);
+        const data = await res.json();
+        if (!res.ok || !data.success || !data.invoice) {
+          preview.style.display = 'none';
+          errText.textContent = data.message || 'Invoice not found.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+        const inv = data.invoice;
+        currentRefundInvoice = inv;
+        preview.style.display = 'block';
+        preview.innerHTML = `
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <strong>${supplierEscape(inv.invoice_number)} · ${supplierEscape(inv.customer_name)}</strong>
+            <span class="badge ${inv.status === 'issued' ? 'badge-success' : 'badge-error'}" style="font-size:10px;">${supplierEscape(inv.status.toUpperCase())}</span>
+          </div>
+          <div style="color:var(--outline);">
+            Total: <strong>${fmtInr(inv.grand_total)}</strong> · Refunded So Far: <strong>${fmtInr(inv.refunded_amount)}</strong> · Net Remaining: <strong style="color:var(--primary);">${fmtInr(inv.net_remaining_amount)}</strong>
+          </div>
+        `;
+        renderPartialRefundItems(inv);
+        toggleRefundActionMode();
+      } catch (err) {
+        errText.textContent = 'Unable to load invoice details.';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    function renderPartialRefundItems(inv) {
+      const listEl = document.getElementById('ref-partial-items-list');
+      if (!listEl || !inv) return;
+      const items = inv.line_items || inv.items || [];
+      listEl.innerHTML = items.map((it, idx) => `
+        <div style="display:flex;justify-content:space-between;align-items:center;padding:6px 8px;background:#f8fafc;border-radius:6px;border:1px solid #e2e8f0;">
+          <div>
+            <strong>${supplierEscape(it.name)}</strong>
+            <div style="font-size:10.5px;color:var(--outline);">Invoiced: ${it.qty} × ${fmtInr(it.price)} (${fmtInr(it.total)})</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <label style="font-size:11px;color:var(--outline);">Return Qty:</label>
+            <input type="number" class="form-input ref-partial-qty" data-name="${supplierEscape(it.name)}" min="0" max="${it.qty}" value="0" style="width:70px;padding:4px 6px;font-size:12px;"/>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function toggleRefundActionMode() {
+      const action = document.getElementById('ref-action-type').value;
+      const box = document.getElementById('ref-partial-items-box');
+      if (box) box.style.display = (action === 'partial_refund' && currentRefundInvoice) ? 'block' : 'none';
+    }
+
+    async function submitRefundOrCancel() {
+      const invNum = document.getElementById('ref-invoice-number').value.trim();
+      const actionType = document.getElementById('ref-action-type').value;
+      const method = document.getElementById('ref-method').value;
+      const reason = document.getElementById('ref-reason').value.trim();
+      const restock = document.getElementById('ref-restock').checked;
+      const errBox = document.getElementById('ref-error');
+      const errText = document.getElementById('ref-error-text');
+      errBox.classList.add('hidden');
+
+      if (!invNum) { errText.textContent = 'Invoice number is required.'; errBox.classList.remove('hidden'); return; }
+      if (!reason) { errText.textContent = 'Please provide a reason for this refund/cancellation.'; errBox.classList.remove('hidden'); return; }
+
+      let itemsPayload = null;
+      if (actionType === 'partial_refund') {
+        itemsPayload = [];
+        document.querySelectorAll('.ref-partial-qty').forEach(inp => {
+          const q = parseInt(inp.value || '0');
+          if (q > 0) {
+            itemsPayload.push({ item_name: inp.dataset.name, qty: q });
+          }
+        });
+        if (!itemsPayload.length) {
+          errText.textContent = 'Specify at least 1 item quantity > 0 for partial refund.';
+          errBox.classList.remove('hidden');
+          return;
+        }
+      }
+
+      const btn = document.getElementById('ref-submit-btn');
+      btn.disabled = true;
+      btn.innerHTML = '<span class="material-icons" style="animation:spin 1s linear infinite">sync</span> Processing…';
+
+      try {
+        const res = await fetch(`/api/admin/invoices/${encodeURIComponent(invNum)}/refund`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            action_type: actionType,
+            items: itemsPayload,
+            reason,
+            refund_method: method,
+            restock_items: restock
+          })
+        });
+        const data = await res.json();
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">assignment_return</span> Confirm &amp; Issue Credit Note';
+        if (data.success) {
+          showToast(data.message || 'Refund/Cancellation processed.', 'success');
+          closeRefundModal();
+          loadRefunds();
+          loadInvoices();
+          loadGstTaxReport();
+          loadItems();
+          loadBatches();
+          loadPnlReport();
+          loadProductProfitAnalysis();
+          loadPeriodicFinancialReport();
+          loadDashboard();
+        } else {
+          errText.textContent = data.message || 'Failed to process refund.';
+          errBox.classList.remove('hidden');
+        }
+      } catch (err) {
+        btn.disabled = false;
+        btn.innerHTML = '<span class="material-icons">assignment_return</span> Confirm &amp; Issue Credit Note';
+        errText.textContent = 'Network error while processing refund.';
+        errBox.classList.remove('hidden');
+      }
+    }
+
+    function exportRefundsCsv() {
+      if (!allRefundRecords.length) { showToast('No refunds to export.', 'error'); return; }
+      const headers = ['Credit Note #', 'Date', 'Invoice #', 'Customer', 'Action Type', 'Refund Method', 'Restocked', 'Taxable Reversed', 'GST Reversed', 'Total Refunded', 'COGS Reversed', 'Reason', 'Actor'];
+      const rows = allRefundRecords.map(r => [
+        r.refund_number, r.created_at, r.invoice_number, r.customer_name, r.action_type,
+        r.refund_method, r.restock_items ? 'Yes' : 'No', r.taxable_refunded, r.total_tax_refunded,
+        r.total_refund_amount, r.cogs_reversed, r.reason, r.processed_by
+      ]);
+      const csv = [headers, ...rows].map(r => r.map(c => `"${String(c || '').replace(/"/g, '""')}"`).join(',')).join('\n');
+      const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `GroceryPro-Refunds-Cancellations-${new Date().toISOString().slice(0, 10)}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
     /* ── Init ── */
     loadItems();
     loadDashboard();
@@ -3838,6 +4541,8 @@
     loadPnlReport();
     loadProductProfitAnalysis();
     loadPeriodicFinancialReport();
+    loadExpenseManagement();
+    loadRefunds();
   </script>
 
   <style>

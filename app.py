@@ -79,8 +79,10 @@ from database import (
     adjust_product_batch, recall_product_batch, write_off_product_batch,
     get_gst_config, update_gst_config, get_invoices, get_invoice_by_id_or_number, get_gst_tax_report,
     get_migration_status, get_migration_history, run_migrations,
-    get_profit_and_loss_report, add_operating_expense, get_operating_expenses, delete_operating_expense,
-    get_product_profit_analysis, get_periodic_financial_reports
+    get_profit_and_loss_report, add_operating_expense, update_operating_expense,
+    get_operating_expenses, get_expense_summary, delete_operating_expense,
+    get_product_profit_analysis, get_periodic_financial_reports,
+    process_invoice_refund_or_cancel, get_refunds, get_refund_by_identifier, cancel_customer_order
 )
 
 app = Flask(
@@ -968,15 +970,25 @@ def api_admin_pnl_report():
 @app.route("/api/admin/expenses", methods=["GET", "POST"])
 @admin_required
 def api_admin_expenses():
-    """List or record operating expenses (Rent, Utilities, Salaries, etc.)."""
+    """List with summary metrics or record operating expenses (Rent, Utilities, Salaries, etc.)."""
     if request.method == "GET":
+        start_d = request.args.get("start_date")
+        end_d = request.args.get("end_date")
+        cat = request.args.get("category")
+        st = request.args.get("status")
+        q = request.args.get("search")
         expenses = get_operating_expenses(
-            start_date=request.args.get("start_date"),
-            end_date=request.args.get("end_date"),
-            category=request.args.get("category"),
+            start_date=start_d,
+            end_date=end_d,
+            category=cat,
+            status=st,
+            search=q,
             limit=request.args.get("limit", 200),
         )
-        return jsonify({"success": True, "expenses": expenses})
+        summary = get_expense_summary(
+            start_date=start_d, end_date=end_d, category=cat, status=st, search=q
+        )
+        return jsonify({"success": True, "expenses": expenses, "summary": summary})
 
     data = request.json or {}
     actor = session.get("admin_name") or session.get("admin_email") or "Admin"
@@ -989,17 +1001,82 @@ def api_admin_expenses():
         reference=data.get("reference"),
         notes=data.get("notes"),
         created_by=actor,
+        vendor_name=data.get("vendor_name"),
+        status=data.get("status", "paid"),
+        receipt_number=data.get("receipt_number"),
     )
     status_code = 201 if res.get("success") else 400
     return jsonify(res), status_code
 
 
-@app.route("/api/admin/expenses/<int:expense_id>", methods=["DELETE"])
+@app.route("/api/admin/expenses/<int:expense_id>", methods=["PUT", "DELETE"])
 @admin_required
-def api_admin_expense_delete(expense_id):
-    """Delete an operating expense entry."""
+def api_admin_expense_detail(expense_id):
+    """Update (or mark paid) / delete an operating expense entry."""
+    if request.method == "PUT":
+        data = request.json or {}
+        res = update_operating_expense(
+            expense_id,
+            title=data.get("title"),
+            category=data.get("category"),
+            amount=data.get("amount"),
+            expense_date=data.get("expense_date"),
+            payment_method=data.get("payment_method"),
+            vendor_name=data.get("vendor_name"),
+            status=data.get("status"),
+            receipt_number=data.get("receipt_number"),
+            reference=data.get("reference"),
+            notes=data.get("notes"),
+        )
+        status_code = 200 if res.get("success") else (404 if "not found" in res.get("message", "").lower() else 400)
+        return jsonify(res), status_code
+
     res = delete_operating_expense(expense_id)
     status_code = 200 if res.get("success") else 404
+    return jsonify(res), status_code
+
+
+# ── Refund & Cancellation Management API ─────────────────────────────
+@app.route("/api/admin/refunds", methods=["GET"])
+@admin_required
+def api_admin_refunds_list():
+    """List processed refunds and invoice cancellations with financial summary."""
+    res = get_refunds(
+        limit=request.args.get("limit", 100),
+        action_type=request.args.get("action_type"),
+        search=request.args.get("search"),
+        start_date=request.args.get("start_date"),
+        end_date=request.args.get("end_date"),
+    )
+    return jsonify(res)
+
+
+@app.route("/api/admin/refunds/<identifier>", methods=["GET"])
+@admin_required
+def api_admin_refund_detail(identifier):
+    """Retrieve a single Credit Note / Refund record by ID or CN-... number."""
+    rec = get_refund_by_identifier(identifier)
+    if not rec:
+        return jsonify({"success": False, "message": "Refund record not found."}), 404
+    return jsonify({"success": True, "refund": rec})
+
+
+@app.route("/api/admin/invoices/<identifier>/refund", methods=["POST"])
+@admin_required
+def api_admin_invoice_refund(identifier):
+    """Atomically cancel an invoice or process full/partial item refund with optional restock."""
+    data = request.json or {}
+    actor = session.get("admin_name") or session.get("admin_email") or "Admin"
+    res = process_invoice_refund_or_cancel(
+        invoice_identifier=identifier,
+        action_type=data.get("action_type", "full_cancellation"),
+        items=data.get("items"),
+        reason=data.get("reason", "Customer request"),
+        refund_method=data.get("refund_method"),
+        restock_items=data.get("restock_items", True),
+        actor=actor,
+    )
+    status_code = 200 if res.get("success") else res.get("status", 400)
     return jsonify(res), status_code
 
 
@@ -1125,6 +1202,17 @@ def api_customer_orders():
         return jsonify({"success": False, "message": "Unauthorized"}), 401
     orders = get_customer_orders(customer_id=customer_id)
     return jsonify({"success": True, "orders": orders})
+
+
+@app.route("/api/customer/orders/<identifier>/cancel", methods=["POST"])
+def api_customer_order_cancel(identifier):
+    customer_id = session.get("customer_id")
+    if not customer_id:
+        return jsonify({"success": False, "message": "Unauthorized"}), 401
+    data = request.json or {} if request.is_json else {}
+    res = cancel_customer_order(identifier, customer_id, reason=data.get("reason", "Cancelled by customer"))
+    status_code = 200 if res.get("success") else res.get("status", 400)
+    return jsonify(res), status_code
 
 
 if __name__ == "__main__":

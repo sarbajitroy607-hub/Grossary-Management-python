@@ -135,6 +135,13 @@ A modern, full-featured **Grocery Store Management & Point of Sale (POS)** web a
 - **Product-Wise Profit Analysis (`GET /api/admin/financial/product-profit`)**: Granular SKU unit economics reporting Avg Selling Price vs. Unit Cost, Net Revenue, FEFO COGS, Gross Profit & Margin %, SKU-level Shrinkage Losses, Net Product Profit, Revenue/Profit Share %, Dead/Unsold Stock Watchlist, and Strategic Tier tags (`STAR`, `HIGH_MARGIN_NICHE`, `VOLUME_DRIVER`, `LOW_MARGIN_WATCH`, `NO_SALES`).
 - **Daily / Weekly / Monthly Financial Reports (`GET /api/admin/financial/reports`)**: Multi-granularity chronological financial rollups (`YYYY-MM-DD`, ISO Week `YYYY-Www`, Monthly `YYYY-MM`) comparing Revenue, GST Split, COGS, OPEX, Shrinkage, Net Profit, Payment Tender Mix (`Cash / UPI / Card`), Average Order Value (AOV), and Period-over-Period Growth Δ% with CSV export.
 
+### 16. 💸 Expense Management & 🔄 Refund / Cancellation Management
+- **Expense Management & Accounts Payable (`/api/admin/expenses`)**: Full CRUD lifecycle supporting Vendor/Payee tracking, Receipt/Voucher numbers, Bill Statuses (`paid`, `pending`, `reimbursed`), 1-click **Mark Paid** approval, multi-dimensional search/date/category/status filtering, aggregate payable KPIs, and CSV export.
+- **Refund & Cancellation Management (`/api/admin/refunds`, `/api/admin/invoices/<id>/refund`, `/api/customer/orders/<id>/cancel`)**:
+  - Atomic processing of Full Order Cancellations, Full Refunds, and Partial Line-Item Returns with sequential Credit Note issuance (`CN-YYYYMM-XXXX`).
+  - Optional inventory & batch restocking toggle (`restock_items`) separating resalable returns (`refund_restock`) from damaged/spoiled write-offs (`refund_damaged`).
+  - Exact `Decimal`/paise reversal of revenue, COGS, and CGST/SGST/IGST pools synchronized automatically across Z-Reports, P&L statements, Product Profitability, and GSTR tax reporting.
+
 ---
 
 ## 📁 Project Structure
@@ -146,7 +153,7 @@ Grossary-Management-python-main/
 ├── run_tests.py            # Zero-dependency universal test runner
 ├── standalone_flask_shim.py# Standard-library Flask API emulator for inspection environments
 ├── requirements.txt        # Python package dependencies
-├── test_system.py          # Comprehensive 27-test automated test suite
+├── test_system.py          # Comprehensive 28-test automated test suite
 ├── data/
 │   ├── store.db            # SQLite database file (auto-generated)
 │   ├── .secret_key         # Cryptographically generated session secret key (auto-generated)
@@ -214,7 +221,7 @@ python run_tests.py
 python -m unittest test_system.py
 ```
 
-### Test Coverage (27 Comprehensive Tests)
+### Test Coverage (28 Comprehensive Tests)
 1. `test_01_db_file_exists`: Verifies SQLite database file creation.
 2. `test_02_products_migrated_or_seeded`: Verifies product seeding & CSV migration.
 3. `test_03_product_crud`: Tests adding, updating, and querying products via SQLAlchemy.
@@ -242,6 +249,7 @@ python -m unittest test_system.py
 25. `test_25_versioned_schema_migrations`: Verifies versioned migration runner, schema_migrations table tracking, idempotency, status reporting, and admin inspection endpoint.
 26. `test_26_profit_and_loss_dashboard`: Verifies Profit & Loss income statement equations in Decimal/paise, batch-level COGS snapshots, operating expenses CRUD, shrinkage losses, category/product margins, and RBAC protection.
 27. `test_27_productwise_profit_analysis_and_periodic_reports`: Verifies SKU-level profit analysis, margin filtering, dead-stock classification, and Daily/Weekly/Monthly financial report rollups with exact paise invariants.
+28. `test_28_expense_management_and_refund_cancellations`: Verifies enhanced expense CRUD/status approvals, partial/full refunds with restock/damaged stock toggles, sequential credit notes (`CN-...`), customer self-cancellation, over-refund protection, and RBAC guards.
 
 ---
 

@@ -298,6 +298,9 @@ class Sale(Base):
     payment_method = Column(String(50), nullable=False, default="Cash")
     tender_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     change_due = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    refunded_qty = Column(Integer, nullable=False, default=0)
+    refunded_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    status = Column(String(20), nullable=False, default="completed")  # 'completed', 'partial_refund', 'refunded', 'cancelled'
 
     def to_dict(self):
         unit_price_dec = to_decimal(self.unit_price)
@@ -311,6 +314,7 @@ class Sale(Base):
         igst_dec = to_decimal(self.igst_amount)
         tender_dec = to_decimal(self.tender_amount)
         change_dec = to_decimal(self.change_due)
+        refunded_dec = to_decimal(self.refunded_amount)
         net_rev_dec = taxable_dec if taxable_dec > Decimal("0.00") else total_dec
         gross_profit_dec = net_rev_dec - cogs_dec
 
@@ -322,10 +326,15 @@ class Sale(Base):
             "customer_name": self.customer_name,
             "item_name": self.item_name,
             "qty": self.qty,
+            "refunded_qty": int(self.refunded_qty or 0),
+            "remaining_qty": max(0, int(self.qty or 0) - int(self.refunded_qty or 0)),
             "unit_price": float(unit_price_dec),
             "unit_price_paise": to_paise(unit_price_dec),
             "total": float(total_dec),
             "total_paise": to_paise(total_dec),
+            "refunded_amount": float(refunded_dec),
+            "refunded_amount_paise": to_paise(refunded_dec),
+            "status": self.status or "completed",
             "unit_cost": float(unit_cost_dec),
             "unit_cost_paise": to_paise(unit_cost_dec),
             "cogs_total": float(cogs_dec),
@@ -589,11 +598,15 @@ class Invoice(Base):
     round_off = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     grand_total = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
 
-    # Payment details
+    # Payment & Refund/Cancellation details
     payment_method = Column(String(50), nullable=False, default="Cash")
     tender_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     change_due = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
-    status = Column(String(20), nullable=False, default="issued")  # 'issued', 'cancelled'
+    status = Column(String(20), nullable=False, default="issued")  # 'issued', 'refunded', 'cancelled'
+    refunded_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    refund_status = Column(String(25), nullable=False, default="none")  # 'none', 'partial_refund', 'full_refund', 'cancelled'
+    cancelled_at = Column(DateTime, nullable=True)
+    cancel_reason = Column(String(255), nullable=True)
 
     # Detailed serialized lines
     items_json = Column(Text, nullable=False, default="[]")
@@ -618,6 +631,8 @@ class Invoice(Base):
         grand_total_dec = to_decimal(self.grand_total)
         tender_dec = to_decimal(self.tender_amount)
         change_dec = to_decimal(self.change_due)
+        refunded_dec = to_decimal(self.refunded_amount)
+        net_remaining_dec = max(Decimal("0.00"), grand_total_dec - refunded_dec)
 
         return {
             "id": self.id,
@@ -625,6 +640,7 @@ class Invoice(Base):
             "session_id": self.session_id,
             "invoice_type": self.invoice_type,
             "invoice_date": self.invoice_date.strftime("%Y-%m-%d %H:%M:%S") if self.invoice_date else "",
+            "created_at": self.invoice_date.strftime("%Y-%m-%d %H:%M:%S") if self.invoice_date else "",
             "store_name": self.store_name,
             "store_gstin": self.store_gstin,
             "store_address": self.store_address,
@@ -653,6 +669,12 @@ class Invoice(Base):
             "grand_total": float(grand_total_dec),
             "grand_total_paise": to_paise(grand_total_dec),
             "grand_total_decimal": str(grand_total_dec),
+            "refunded_amount": float(refunded_dec),
+            "refunded_amount_paise": to_paise(refunded_dec),
+            "net_remaining_amount": float(net_remaining_dec),
+            "refund_status": self.refund_status or "none",
+            "cancelled_at": self.cancelled_at.strftime("%Y-%m-%d %H:%M:%S") if self.cancelled_at else "",
+            "cancel_reason": self.cancel_reason or "",
             "payment_method": self.payment_method,
             "tender_amount": float(tender_dec),
             "change_due": float(change_dec),
@@ -677,10 +699,14 @@ class OperatingExpense(Base):
     amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
     expense_date = Column(String(10), nullable=False, index=True)  # YYYY-MM-DD
     payment_method = Column(String(50), nullable=False, default="Cash")
+    vendor_name = Column(String(120), nullable=True)
+    status = Column(String(20), nullable=False, default="paid", index=True)  # 'paid', 'pending', 'reimbursed'
+    receipt_number = Column(String(80), nullable=True)
     reference = Column(String(100), nullable=True)
     notes = Column(String(255), nullable=True)
     created_by = Column(String(100), nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+    updated_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), onupdate=lambda: datetime.now(timezone.utc))
 
     def to_dict(self):
         amt_dec = to_decimal(self.amount)
@@ -693,9 +719,89 @@ class OperatingExpense(Base):
             "amount_decimal": str(amt_dec),
             "expense_date": self.expense_date,
             "payment_method": self.payment_method or "Cash",
+            "vendor_name": self.vendor_name or "",
+            "status": self.status or "paid",
+            "receipt_number": self.receipt_number or "",
             "reference": self.reference or "",
             "notes": self.notes or "",
             "created_by": self.created_by or "Admin",
+            "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
+            "updated_at": self.updated_at.strftime("%Y-%m-%d %H:%M:%S") if self.updated_at else "",
+        }
+
+
+class RefundRecord(Base):
+    """
+    Immutable Credit Note / Refund & Cancellation audit log tied to Invoices and Sales.
+    Maintains exact GST tax reversals, COGS reversals, and inventory restock decisions.
+    """
+    __tablename__ = "refunds"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    refund_number = Column(String(50), unique=True, nullable=False, index=True)
+    invoice_number = Column(String(50), nullable=False, index=True)
+    invoice_id = Column(Integer, nullable=True, index=True)
+    action_type = Column(String(30), nullable=False, default="full_cancellation")  # 'full_cancellation', 'partial_refund', 'full_refund'
+    customer_id = Column(Integer, nullable=True, index=True)
+    customer_name = Column(String(100), nullable=True)
+    reason = Column(String(255), nullable=False)
+    refund_method = Column(String(50), nullable=False, default="Cash")
+    restock_items = Column(Integer, nullable=False, default=1)
+    items_json = Column(Text, nullable=False, default="[]")
+
+    taxable_refunded = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    cgst_refunded = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    sgst_refunded = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    igst_refunded = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_tax_refunded = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    total_refund_amount = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+    cogs_reversed = Column(Numeric(12, 2, asdecimal=True), nullable=False, default=Decimal("0.00"))
+
+    status = Column(String(20), nullable=False, default="completed")
+    processed_by = Column(String(100), nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc), index=True)
+
+    def to_dict(self):
+        try:
+            items = json.loads(self.items_json) if self.items_json else []
+        except Exception:
+            items = []
+
+        taxable_dec = to_decimal(self.taxable_refunded)
+        cgst_dec = to_decimal(self.cgst_refunded)
+        sgst_dec = to_decimal(self.sgst_refunded)
+        igst_dec = to_decimal(self.igst_refunded)
+        tax_dec = to_decimal(self.total_tax_refunded)
+        tot_dec = to_decimal(self.total_refund_amount)
+        cogs_dec = to_decimal(self.cogs_reversed)
+
+        return {
+            "id": self.id,
+            "refund_number": self.refund_number,
+            "invoice_number": self.invoice_number,
+            "invoice_id": self.invoice_id,
+            "action_type": self.action_type,
+            "customer_id": self.customer_id,
+            "customer_name": self.customer_name or "Walk-in Customer",
+            "reason": self.reason,
+            "refund_method": self.refund_method,
+            "restock_items": bool(self.restock_items),
+            "items": items,
+            "units_refunded": sum(int(it.get("qty", 0)) for it in items),
+            "taxable_refunded": float(taxable_dec),
+            "taxable_refunded_paise": to_paise(taxable_dec),
+            "cgst_refunded": float(cgst_dec),
+            "sgst_refunded": float(sgst_dec),
+            "igst_refunded": float(igst_dec),
+            "total_tax_refunded": float(tax_dec),
+            "total_tax_refunded_paise": to_paise(tax_dec),
+            "total_refund_amount": float(tot_dec),
+            "total_refund_amount_paise": to_paise(tot_dec),
+            "total_refund_decimal": str(tot_dec),
+            "cogs_reversed": float(cogs_dec),
+            "cogs_reversed_paise": to_paise(cogs_dec),
+            "status": self.status,
+            "processed_by": self.processed_by or "Admin",
             "created_at": self.created_at.strftime("%Y-%m-%d %H:%M:%S") if self.created_at else "",
         }
 
@@ -847,6 +953,51 @@ def _migration_007_pnl_and_expenses(conn):
             pass
 
 
+def _migration_008_expense_and_refund_tables(conn):
+    """Add expense vendor/status columns, invoice/sale refund tracking columns, and refunds indexes."""
+    exp_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(operating_expenses);")).fetchall()]
+    exp_additions = {
+        "vendor_name": "VARCHAR(120)",
+        "status": "VARCHAR(20) DEFAULT 'paid'",
+        "receipt_number": "VARCHAR(80)",
+        "updated_at": "DATETIME",
+    }
+    for col, col_type in exp_additions.items():
+        if col not in exp_cols:
+            conn.execute(text(f"ALTER TABLE operating_expenses ADD COLUMN {col} {col_type};"))
+
+    inv_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(invoices);")).fetchall()]
+    inv_additions = {
+        "refunded_amount": "NUMERIC(12, 2) DEFAULT 0",
+        "refund_status": "VARCHAR(25) DEFAULT 'none'",
+        "cancelled_at": "DATETIME",
+        "cancel_reason": "VARCHAR(255)",
+    }
+    for col, col_type in inv_additions.items():
+        if col not in inv_cols:
+            conn.execute(text(f"ALTER TABLE invoices ADD COLUMN {col} {col_type};"))
+
+    sales_cols = [r[1] for r in conn.execute(text("PRAGMA table_info(sales);")).fetchall()]
+    sales_additions = {
+        "refunded_qty": "INTEGER DEFAULT 0",
+        "refunded_amount": "NUMERIC(12, 2) DEFAULT 0",
+        "status": "VARCHAR(20) DEFAULT 'completed'",
+    }
+    for col, col_type in sales_additions.items():
+        if col not in sales_cols:
+            conn.execute(text(f"ALTER TABLE sales ADD COLUMN {col} {col_type};"))
+
+    for idx_sql in [
+        "CREATE INDEX IF NOT EXISTS ix_operating_expenses_status ON operating_expenses(status);",
+        "CREATE INDEX IF NOT EXISTS ix_refunds_refund_number ON refunds(refund_number);",
+        "CREATE INDEX IF NOT EXISTS ix_refunds_invoice_number ON refunds(invoice_number);",
+    ]:
+        try:
+            conn.execute(text(idx_sql))
+        except Exception:
+            pass
+
+
 AVAILABLE_MIGRATIONS = [
     (1, "001_core_schema", _migration_001_core_schema),
     (2, "002_sales_gst_columns", _migration_002_sales_gst_columns),
@@ -855,6 +1006,7 @@ AVAILABLE_MIGRATIONS = [
     (5, "005_enterprise_tables", _migration_005_enterprise_tables),
     (6, "006_financial_indexes", _migration_006_financial_indexes),
     (7, "007_pnl_and_expenses", _migration_007_pnl_and_expenses),
+    (8, "008_expense_and_refund_tables", _migration_008_expense_and_refund_tables),
 ]
 
 
@@ -1445,7 +1597,16 @@ def get_z_report(target_date=None):
 
     with get_db() as db:
         sales_models = db.query(Sale).filter(Sale.sold_at.like(f"{target_date}%")).all()
-        sales = [s.to_dict() for s in sales_models]
+        prod_map = {p.name: p for p in db.query(Product).all()}
+        sales = []
+        for s_m in sales_models:
+            fin = _extract_sale_financials(s_m, prod_map.get(s_m.item_name))
+            if fin["qty"] <= 0:
+                continue
+            d = s_m.to_dict()
+            d["qty"] = fin["qty"]
+            d["total"] = float(fin["gross"])
+            sales.append(d)
 
     total_items_sold = sum(int(s.get("qty", 1)) for s in sales)
     net_sales = sum(float(s.get("total", 0.0)) for s in sales)
@@ -2466,12 +2627,42 @@ def get_gst_tax_report(start_date=None, end_date=None):
         b2c_tax = sum(i.total_tax for i in b2c_invoices)
         b2c_total = sum(i.grand_total for i in b2c_invoices)
 
-        total_taxable = sum(i.total_taxable_amount for i in invoices)
-        total_cgst = sum(i.total_cgst for i in invoices)
-        total_sgst = sum(i.total_sgst for i in invoices)
-        total_igst = sum(i.total_igst for i in invoices)
-        total_tax = sum(i.total_tax for i in invoices)
-        total_turnover = sum(i.grand_total for i in invoices)
+        total_taxable = sum((to_decimal(i.total_taxable_amount) for i in invoices), Decimal("0.00"))
+        total_cgst = sum((to_decimal(i.total_cgst) for i in invoices), Decimal("0.00"))
+        total_sgst = sum((to_decimal(i.total_sgst) for i in invoices), Decimal("0.00"))
+        total_igst = sum((to_decimal(i.total_igst) for i in invoices), Decimal("0.00"))
+        total_tax = sum((to_decimal(i.total_tax) for i in invoices), Decimal("0.00"))
+        total_turnover = sum((to_decimal(i.grand_total) for i in invoices), Decimal("0.00"))
+
+        # Subtract partial refunds/credit notes applied against still-issued invoices
+        issued_inv_nums = {i.invoice_number for i in invoices}
+        if issued_inv_nums:
+            partial_refunds = db.query(RefundRecord).filter(
+                RefundRecord.invoice_number.in_(list(issued_inv_nums)),
+                RefundRecord.status == "completed",
+            ).all()
+            inv_type_map = {i.invoice_number: i.invoice_type for i in invoices}
+            for r in partial_refunds:
+                r_taxable = to_decimal(r.taxable_refunded)
+                r_cgst = to_decimal(r.cgst_refunded)
+                r_sgst = to_decimal(r.sgst_refunded)
+                r_igst = to_decimal(r.igst_refunded)
+                r_tax = to_decimal(r.total_tax_refunded)
+                r_tot = to_decimal(r.total_refund_amount)
+                total_taxable = max(Decimal("0.00"), total_taxable - r_taxable)
+                total_cgst = max(Decimal("0.00"), total_cgst - r_cgst)
+                total_sgst = max(Decimal("0.00"), total_sgst - r_sgst)
+                total_igst = max(Decimal("0.00"), total_igst - r_igst)
+                total_tax = max(Decimal("0.00"), total_tax - r_tax)
+                total_turnover = max(Decimal("0.00"), total_turnover - r_tot)
+                if inv_type_map.get(r.invoice_number) == "B2B_TAX_INVOICE":
+                    b2b_taxable = max(Decimal("0.00"), to_decimal(b2b_taxable) - r_taxable)
+                    b2b_tax = max(Decimal("0.00"), to_decimal(b2b_tax) - r_tax)
+                    b2b_total = max(Decimal("0.00"), to_decimal(b2b_total) - r_tot)
+                else:
+                    b2c_taxable = max(Decimal("0.00"), to_decimal(b2c_taxable) - r_taxable)
+                    b2c_tax = max(Decimal("0.00"), to_decimal(b2c_tax) - r_tax)
+                    b2c_total = max(Decimal("0.00"), to_decimal(b2c_total) - r_tot)
 
         # Aggregate HSN breakdown
         hsn_map = {}
@@ -2564,10 +2755,10 @@ def get_inventory_movements(limit=100, product_name=None, direction=None, produc
 
 
 def get_dashboard_metrics():
-    """Analytics derived exclusively from persisted products, customers, expenses and sales."""
+    """Analytics derived exclusively from persisted products, customers, expenses and active sales."""
     with get_db() as db:
         products = db.query(Product).filter(Product.is_active == 1).all()
-        prod_cost_map = {p.name: to_decimal(p.purchase_cost) for p in products}
+        prod_map = {p.name: p for p in products}
         sales = db.query(Sale).all()
 
         total_revenue_dec = Decimal("0.00")
@@ -2576,26 +2767,21 @@ def get_dashboard_metrics():
         days = {}
         payments = {"Cash": Decimal("0.00"), "UPI": Decimal("0.00"), "Card": Decimal("0.00")}
         best = {}
+        orders_set = set()
         for sale in sales:
-            s_total = to_decimal(sale.total)
-            s_taxable = to_decimal(sale.taxable_value)
-            s_net = s_taxable if s_taxable > Decimal("0.00") else s_total
-            s_cogs = to_decimal(sale.cogs_total)
-            if s_cogs == Decimal("0.00"):
-                s_unit_cost = to_decimal(sale.unit_cost)
-                if s_unit_cost == Decimal("0.00"):
-                    s_unit_cost = prod_cost_map.get(sale.item_name, Decimal("0.00"))
-                s_cogs = (s_unit_cost * Decimal(int(sale.qty or 0))).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
-
-            total_revenue_dec += s_total
-            net_sales_dec += s_net
-            total_cogs_dec += s_cogs
+            fin = _extract_sale_financials(sale, prod_map.get(sale.item_name))
+            if fin["qty"] <= 0:
+                continue
+            orders_set.add(sale.invoice_number or f"{sale.session_id}:{sale.sold_at}")
+            total_revenue_dec += fin["gross"]
+            net_sales_dec += fin["net_rev"]
+            total_cogs_dec += fin["cogs"]
 
             day = (sale.sold_at or "")[:10]
-            days[day] = days.get(day, Decimal("0.00")) + s_total
+            days[day] = days.get(day, Decimal("0.00")) + fin["gross"]
             pm = sale.payment_method or "Cash"
-            payments[pm] = payments.get(pm, Decimal("0.00")) + s_total
-            best[sale.item_name] = best.get(sale.item_name, 0) + int(sale.qty or 0)
+            payments[pm] = payments.get(pm, Decimal("0.00")) + fin["gross"]
+            best[sale.item_name] = best.get(sale.item_name, 0) + fin["qty"]
 
         gross_profit_dec = net_sales_dec - total_cogs_dec
         opex_dec = sum((to_decimal(e.amount) for e in db.query(OperatingExpense).all()), Decimal("0.00"))
@@ -2605,7 +2791,7 @@ def get_dashboard_metrics():
             "total_revenue": float(total_revenue_dec),
             "net_revenue": float(net_sales_dec),
             "total_cogs": float(total_cogs_dec),
-            "total_orders": len({(s.session_id, s.sold_at) for s in sales}),
+            "total_orders": len(orders_set),
             "total_products": len(products),
             "low_stock_products": sum(p.stock <= p.min_stock for p in products),
             "total_customers": db.query(Customer).count(),
@@ -2630,10 +2816,12 @@ EXPENSE_CATEGORIES = [
     "Maintenance",
     "Miscellaneous",
 ]
+EXPENSE_STATUSES = ("paid", "pending", "reimbursed")
 
 
 def add_operating_expense(title, category, amount, expense_date=None, payment_method="Cash",
-                          reference=None, notes=None, created_by="Admin"):
+                          reference=None, notes=None, created_by="Admin",
+                          vendor_name=None, status="paid", receipt_number=None):
     """Record a store operating expense using exact Decimal precision."""
     clean_title = str(title or "").strip()
     if not clean_title:
@@ -2654,6 +2842,9 @@ def add_operating_expense(title, category, amount, expense_date=None, payment_me
         return {"success": False, "message": "Expense date must be in YYYY-MM-DD format."}
 
     pm = str(payment_method or "Cash").strip() or "Cash"
+    clean_status = str(status or "paid").strip().lower()
+    if clean_status not in EXPENSE_STATUSES:
+        return {"success": False, "message": "Expense status must be paid, pending, or reimbursed."}
 
     with get_db() as db:
         exp = OperatingExpense(
@@ -2662,6 +2853,9 @@ def add_operating_expense(title, category, amount, expense_date=None, payment_me
             amount=amt_dec,
             expense_date=exp_date,
             payment_method=pm[:50],
+            vendor_name=str(vendor_name or "").strip()[:120] or None,
+            status=clean_status,
+            receipt_number=str(receipt_number or "").strip()[:80] or None,
             reference=str(reference or "").strip()[:100] or None,
             notes=str(notes or "").strip()[:255] or None,
             created_by=str(created_by or "Admin")[:100],
@@ -2675,8 +2869,66 @@ def add_operating_expense(title, category, amount, expense_date=None, payment_me
         }
 
 
-def get_operating_expenses(start_date=None, end_date=None, category=None, limit=200):
-    """Retrieve recorded operating expenses with optional date & category filters."""
+def update_operating_expense(expense_id, title=None, category=None, amount=None, expense_date=None,
+                             payment_method=None, vendor_name=None, status=None,
+                             receipt_number=None, reference=None, notes=None):
+    """Update an existing operating expense entry or approve pending bill as paid."""
+    try:
+        eid = int(expense_id)
+    except (TypeError, ValueError):
+        return {"success": False, "message": "Invalid expense ID."}
+
+    with get_db() as db:
+        exp = db.query(OperatingExpense).filter(OperatingExpense.id == eid).with_for_update().first()
+        if not exp:
+            return {"success": False, "message": "Expense entry not found."}
+
+        if title is not None:
+            clean_t = str(title).strip()
+            if not clean_t:
+                return {"success": False, "message": "Expense title cannot be empty."}
+            exp.title = clean_t[:150]
+        if category is not None:
+            exp.category = (str(category).strip() or "Miscellaneous")[:60]
+        if amount is not None:
+            amt_dec = to_decimal(amount)
+            if amt_dec <= Decimal("0.00"):
+                return {"success": False, "message": "Expense amount must be greater than zero."}
+            exp.amount = amt_dec
+        if expense_date is not None:
+            ed = str(expense_date).strip()
+            try:
+                datetime.strptime(ed, "%Y-%m-%d")
+            except ValueError:
+                return {"success": False, "message": "Expense date must be in YYYY-MM-DD format."}
+            exp.expense_date = ed
+        if payment_method is not None:
+            exp.payment_method = (str(payment_method).strip() or "Cash")[:50]
+        if vendor_name is not None:
+            exp.vendor_name = str(vendor_name).strip()[:120] or None
+        if status is not None:
+            st = str(status).strip().lower()
+            if st not in EXPENSE_STATUSES:
+                return {"success": False, "message": "Expense status must be paid, pending, or reimbursed."}
+            exp.status = st
+        if receipt_number is not None:
+            exp.receipt_number = str(receipt_number).strip()[:80] or None
+        if reference is not None:
+            exp.reference = str(reference).strip()[:100] or None
+        if notes is not None:
+            exp.notes = str(notes).strip()[:255] or None
+
+        exp.updated_at = datetime.now(timezone.utc)
+        db.flush()
+        return {
+            "success": True,
+            "message": f"Updated expense '{exp.title}'.",
+            "expense": exp.to_dict(),
+        }
+
+
+def get_operating_expenses(start_date=None, end_date=None, category=None, status=None, search=None, limit=200):
+    """Retrieve recorded operating expenses with optional date, category, status & search filters."""
     with get_db() as db:
         query = db.query(OperatingExpense)
         if start_date:
@@ -2685,10 +2937,77 @@ def get_operating_expenses(start_date=None, end_date=None, category=None, limit=
             query = query.filter(OperatingExpense.expense_date <= str(end_date).strip())
         if category:
             query = query.filter(OperatingExpense.category == str(category).strip())
+        if status:
+            query = query.filter(OperatingExpense.status == str(status).strip().lower())
+        if search:
+            q = f"%{str(search).strip()}%"
+            query = query.filter(
+                (OperatingExpense.title.ilike(q)) |
+                (OperatingExpense.vendor_name.ilike(q)) |
+                (OperatingExpense.reference.ilike(q)) |
+                (OperatingExpense.receipt_number.ilike(q))
+            )
         rows = query.order_by(desc(OperatingExpense.expense_date), desc(OperatingExpense.id)).limit(
             min(max(int(limit), 1), 500)
         ).all()
         return [r.to_dict() for r in rows]
+
+
+def get_expense_summary(start_date=None, end_date=None, category=None, status=None, search=None):
+    """Return aggregate Expense Management telemetry with exact Decimal & integer paise."""
+    items = get_operating_expenses(
+        start_date=start_date, end_date=end_date, category=category, status=status, search=search, limit=500
+    )
+    total_all = Decimal("0.00")
+    total_paid = Decimal("0.00")
+    total_pending = Decimal("0.00")
+    total_reimbursed = Decimal("0.00")
+    pending_count = 0
+    cat_totals = {}
+    pm_totals = {}
+
+    for e in items:
+        amt = to_decimal(e["amount"])
+        total_all += amt
+        st = (e.get("status") or "paid").lower()
+        if st == "pending":
+            total_pending += amt
+            pending_count += 1
+        elif st == "reimbursed":
+            total_reimbursed += amt
+        else:
+            total_paid += amt
+
+        cat = e.get("category") or "Miscellaneous"
+        cat_totals[cat] = cat_totals.get(cat, Decimal("0.00")) + amt
+        pm = e.get("payment_method") or "Cash"
+        pm_totals[pm] = pm_totals.get(pm, Decimal("0.00")) + amt
+
+    by_category = [
+        {
+            "category": k,
+            "amount": float(v),
+            "amount_paise": to_paise(v),
+            "share_pct": _calc_pct(v, total_all),
+        }
+        for k, v in sorted(cat_totals.items(), key=lambda x: x[1], reverse=True)
+    ]
+    top_category = by_category[0] if by_category else None
+
+    return {
+        "entries_count": len(items),
+        "pending_count": pending_count,
+        "total_all": float(total_all),
+        "total_all_paise": to_paise(total_all),
+        "total_paid": float(total_paid),
+        "total_paid_paise": to_paise(total_paid),
+        "total_pending": float(total_pending),
+        "total_pending_paise": to_paise(total_pending),
+        "total_reimbursed": float(total_reimbursed),
+        "top_category": top_category,
+        "by_category": by_category,
+        "by_payment_method": {k: float(v) for k, v in pm_totals.items()},
+    }
 
 
 def delete_operating_expense(expense_id):
@@ -2787,32 +3106,20 @@ def get_profit_and_loss_report(start_date=None, end_date=None, period=None):
         prod_perf = {}
 
         for s in sales:
-            qty_int = int(s.qty or 0)
+            prod_obj = prod_map.get(s.item_name)
+            fin = _extract_sale_financials(s, prod_obj)
+            if fin["qty"] <= 0:
+                continue
+
+            qty_int = fin["qty"]
+            s_gross = fin["gross"]
+            s_net_rev = fin["net_rev"]
+            s_tax = fin["tax"]
+            s_cogs = fin["cogs"]
+            s_gp = fin["gross_profit"]
+
             total_units_sold += qty_int
             orders_set.add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
-
-            s_total = to_decimal(s.total)
-            s_taxable = to_decimal(s.taxable_value)
-            s_tax = to_decimal(s.cgst_amount) + to_decimal(s.sgst_amount) + to_decimal(s.igst_amount)
-
-            if s_taxable > Decimal("0.00"):
-                s_net_rev = s_taxable
-                # Handle inclusive vs exclusive invoice line total consistency
-                if s_total >= s_net_rev:
-                    s_gross = s_total
-                else:
-                    s_gross = s_net_rev + s_tax
-            else:
-                s_net_rev = s_total
-                s_gross = s_total + s_tax
-
-            prod_obj = prod_map.get(s.item_name)
-            s_cogs = to_decimal(s.cogs_total)
-            if s_cogs == Decimal("0.00"):
-                u_cost = to_decimal(s.unit_cost)
-                if u_cost == Decimal("0.00") and prod_obj:
-                    u_cost = to_decimal(prod_obj.purchase_cost)
-                s_cogs = (u_cost * Decimal(qty_int)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
 
             if s_cogs > Decimal("0.00"):
                 revenue_with_cost_dec += s_net_rev
@@ -2822,7 +3129,6 @@ def get_profit_and_loss_report(start_date=None, end_date=None, period=None):
             tax_collected_dec += s_tax
             total_cogs_dec += s_cogs
 
-            s_gp = s_net_rev - s_cogs
             day_key = (s.sold_at or "")[:10] or date.today().strftime("%Y-%m-%d")
             if day_key not in daily_map:
                 daily_map[day_key] = {
@@ -3032,10 +3338,29 @@ def get_profit_and_loss_report(start_date=None, end_date=None, period=None):
 
 def _extract_sale_financials(sale, prod_obj=None):
     """
-    Extract exact Decimal revenue, tax, COGS, and unit quantity from a Sale row
-    with fallback to product cost basis for legacy records.
+    Extract exact Decimal revenue, tax, COGS, and active unit quantity from a Sale row,
+    netting out cancelled or refunded line quantities and falling back to product cost basis.
     """
     qty_int = int(sale.qty or 0)
+    refunded_qty = int(getattr(sale, "refunded_qty", 0) or 0)
+    sale_status = str(getattr(sale, "status", "completed") or "completed").lower()
+
+    if qty_int <= 0 or sale_status in ("cancelled", "refunded") or refunded_qty >= qty_int:
+        return {
+            "qty": 0,
+            "gross": Decimal("0.00"),
+            "net_rev": Decimal("0.00"),
+            "tax": Decimal("0.00"),
+            "cgst": Decimal("0.00"),
+            "sgst": Decimal("0.00"),
+            "igst": Decimal("0.00"),
+            "cogs": Decimal("0.00"),
+            "gross_profit": Decimal("0.00"),
+        }
+
+    eff_qty = qty_int - max(0, refunded_qty)
+    ratio = (Decimal(eff_qty) / Decimal(qty_int)) if eff_qty < qty_int else Decimal("1")
+
     s_total = to_decimal(sale.total)
     s_taxable = to_decimal(sale.taxable_value)
     s_cgst = to_decimal(sale.cgst_amount)
@@ -3057,8 +3382,17 @@ def _extract_sale_financials(sale, prod_obj=None):
             u_cost = to_decimal(prod_obj.purchase_cost)
         s_cogs = (u_cost * Decimal(qty_int)).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
 
+    if ratio < Decimal("1"):
+        s_gross = (s_gross * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        s_net_rev = (s_net_rev * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        s_cgst = (s_cgst * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        s_sgst = (s_sgst * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        s_igst = (s_igst * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+        s_tax = s_cgst + s_sgst + s_igst
+        s_cogs = (s_cogs * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
     return {
-        "qty": qty_int,
+        "qty": eff_qty,
         "gross": s_gross,
         "net_rev": s_net_rev,
         "tax": s_tax,
@@ -3162,6 +3496,8 @@ def get_product_profit_analysis(
                 }
 
             fin = _extract_sale_financials(s, prod_obj)
+            if fin["qty"] <= 0:
+                continue
             entry = sku_data[s.item_name]
             entry["units_sold"] += fin["qty"]
             entry["orders_set"].add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
@@ -3435,9 +3771,11 @@ def get_periodic_financial_reports(granularity="daily", start_date=None, end_dat
             return buckets[b_key]
 
         for s in sales:
+            fin = _extract_sale_financials(s, prod_map.get(s.item_name))
+            if fin["qty"] <= 0:
+                continue
             d_str = (s.sold_at or "")[:10] or date.today().strftime("%Y-%m-%d")
             b = _ensure_bucket(d_str)
-            fin = _extract_sale_financials(s, prod_map.get(s.item_name))
             b["orders_set"].add(s.invoice_number or f"{s.session_id}:{s.sold_at}")
             b["units_sold"] += fin["qty"]
             b["gross_sales"] += fin["gross"]
@@ -3580,6 +3918,381 @@ def get_periodic_financial_reports(granularity="daily", start_date=None, end_dat
             "periods": list(reversed(periods_chron)),
             "chart_series": periods_chron,
         }
+
+
+# ── Refund & Cancellation Management Engine ──────────────────────────
+REFUND_ACTIONS = ("full_cancellation", "partial_refund", "full_refund")
+REFUND_METHODS = ("Cash", "UPI", "Card", "Store Credit", "Original Mode")
+
+
+def process_invoice_refund_or_cancel(
+    invoice_identifier,
+    action_type="full_cancellation",
+    items=None,
+    reason="Customer request",
+    refund_method=None,
+    restock_items=True,
+    actor="Admin",
+):
+    """
+    Atomically process an invoice cancellation or full/partial item refund:
+    1. Locks Invoice, associated Sale lines, Products, and Batches
+    2. Validates remaining refundable quantities per item
+    3. Reverses revenue, GST tax pools (CGST/SGST/IGST), and COGS with exact Decimal math
+    4. Restores inventory & batches if restock_items=True, logging InventoryMovement audit trail
+    5. Issues an immutable Credit Note / RefundRecord (CN-YYYYMM-XXXX)
+    """
+    action = str(action_type or "full_cancellation").strip().lower()
+    if action not in REFUND_ACTIONS:
+        return {"success": False, "message": f"Invalid action_type. Must be one of {REFUND_ACTIONS}."}
+
+    clean_reason = str(reason or "").strip() or "Customer request"
+    do_restock = bool(restock_items)
+
+    with get_db() as db:
+        if str(invoice_identifier).isdigit():
+            invoice = db.query(Invoice).filter(Invoice.id == int(invoice_identifier)).with_for_update().first()
+        else:
+            invoice = db.query(Invoice).filter(
+                Invoice.invoice_number == str(invoice_identifier or "").strip()
+            ).with_for_update().first()
+
+        if not invoice:
+            return {"success": False, "message": "Invoice not found.", "status": 404}
+
+        if invoice.status == "cancelled" or invoice.refund_status in ("cancelled", "full_refund"):
+            return {
+                "success": False,
+                "message": f"Invoice {invoice.invoice_number} is already {invoice.refund_status or invoice.status}.",
+                "status": 400,
+            }
+
+        sale_lines = db.query(Sale).filter(Sale.invoice_number == invoice.invoice_number).with_for_update().all()
+        if not sale_lines:
+            return {"success": False, "message": f"No sale lines found for invoice {invoice.invoice_number}.", "status": 400}
+
+        if action == "partial_refund" and to_decimal(invoice.refunded_amount) >= to_decimal(invoice.grand_total):
+            return {"success": False, "message": "Invoice has already been fully refunded.", "status": 400}
+
+        # Map requested refund quantities
+        refund_plan = []
+        if action in ("full_cancellation", "full_refund"):
+            if action == "full_cancellation" and to_decimal(invoice.refunded_amount) > Decimal("0.00"):
+                return {
+                    "success": False,
+                    "message": "Cannot cancel an invoice that already has partial refunds. Issue a remaining refund instead.",
+                    "status": 400,
+                }
+            for s in sale_lines:
+                rem = int(s.qty or 0) - int(s.refunded_qty or 0)
+                if rem > 0:
+                    refund_plan.append((s, rem))
+        else:
+            # partial_refund
+            if not isinstance(items, list) or not items:
+                return {"success": False, "message": "Specify at least one item and quantity for a partial refund.", "status": 400}
+            sale_by_name = {s.item_name: s for s in sale_lines}
+            seen_names = set()
+            for req_it in items:
+                iname = str((req_it or {}).get("item_name") or (req_it or {}).get("name") or "").strip().lower()
+                if not iname or iname not in sale_by_name:
+                    return {"success": False, "message": f"Item '{iname}' is not on invoice {invoice.invoice_number}.", "status": 400}
+                if iname in seen_names:
+                    return {"success": False, "message": f"Duplicate item '{iname}' in refund request.", "status": 400}
+                seen_names.add(iname)
+                try:
+                    r_qty = int((req_it or {}).get("qty", 0))
+                except (TypeError, ValueError):
+                    return {"success": False, "message": f"Invalid refund quantity for '{iname}'.", "status": 400}
+                sale_line = sale_by_name[iname]
+                rem = int(sale_line.qty or 0) - int(sale_line.refunded_qty or 0)
+                if r_qty <= 0 or r_qty > rem:
+                    return {
+                        "success": False,
+                        "message": f"Refund quantity for '{iname}' must be between 1 and {rem}.",
+                        "status": 400,
+                    }
+                refund_plan.append((sale_line, r_qty))
+
+        if not refund_plan:
+            return {"success": False, "message": "No refundable quantities remain on this invoice.", "status": 400}
+
+        now_dt = datetime.now(timezone.utc)
+        existing_cn_count = db.query(RefundRecord).count() + 1
+        while True:
+            cn_num = f"CN-{now_dt.strftime('%Y%m')}-{existing_cn_count:04d}"
+            if not db.query(RefundRecord).filter(RefundRecord.refund_number == cn_num).first():
+                break
+            existing_cn_count += 1
+
+        tot_taxable_ref = Decimal("0.00")
+        tot_cgst_ref = Decimal("0.00")
+        tot_sgst_ref = Decimal("0.00")
+        tot_igst_ref = Decimal("0.00")
+        tot_tax_ref = Decimal("0.00")
+        tot_amount_ref = Decimal("0.00")
+        tot_cogs_rev = Decimal("0.00")
+        refund_items_payload = []
+
+        for sale_line, r_qty in refund_plan:
+            orig_qty = int(sale_line.qty or 0)
+            ratio = Decimal(r_qty) / Decimal(orig_qty) if orig_qty > 0 else Decimal("0")
+
+            line_gross = to_decimal(sale_line.total)
+            line_taxable = to_decimal(sale_line.taxable_value)
+            line_cgst = to_decimal(sale_line.cgst_amount)
+            line_sgst = to_decimal(sale_line.sgst_amount)
+            line_igst = to_decimal(sale_line.igst_amount)
+            line_cogs = to_decimal(sale_line.cogs_total)
+
+            if r_qty == orig_qty and int(sale_line.refunded_qty or 0) == 0:
+                r_gross = line_gross
+                r_taxable = line_taxable
+                r_cgst = line_cgst
+                r_sgst = line_sgst
+                r_igst = line_igst
+                r_cogs = line_cogs
+            else:
+                # Cap final unit refund to exact remaining balance to eliminate rounding remainders
+                already_ref = to_decimal(sale_line.refunded_amount)
+                if int(sale_line.refunded_qty or 0) + r_qty >= orig_qty:
+                    r_gross = max(Decimal("0.00"), line_gross - already_ref)
+                else:
+                    r_gross = (line_gross * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                r_taxable = (line_taxable * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                r_cgst = (line_cgst * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                r_sgst = (line_sgst * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                r_igst = (line_igst * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+                r_cogs = (line_cogs * ratio).quantize(TWOPLACES, rounding=ROUND_HALF_UP)
+
+            r_tax = r_cgst + r_sgst + r_igst
+            # Update sale line
+            sale_line.refunded_qty = int(sale_line.refunded_qty or 0) + r_qty
+            sale_line.refunded_amount = to_decimal(sale_line.refunded_amount) + r_gross
+            if action == "full_cancellation":
+                sale_line.status = "cancelled"
+            elif sale_line.refunded_qty >= orig_qty:
+                sale_line.status = "refunded"
+            else:
+                sale_line.status = "partial_refund"
+
+            tot_taxable_ref += r_taxable
+            tot_cgst_ref += r_cgst
+            tot_sgst_ref += r_sgst
+            tot_igst_ref += r_igst
+            tot_tax_ref += r_tax
+            tot_amount_ref += r_gross
+            tot_cogs_rev += r_cogs
+
+            # Handle inventory & batch restoration
+            prod = db.query(Product).filter(Product.name == sale_line.item_name).with_for_update().first()
+            unit_cogs = (r_cogs / Decimal(r_qty)).quantize(TWOPLACES, rounding=ROUND_HALF_UP) if r_qty > 0 else Decimal("0.00")
+
+            if prod:
+                if do_restock:
+                    prod.stock += r_qty
+                    prod.updated_at = now_dt
+                    # Restore to latest non-recalled batch if present
+                    target_batch = db.query(ProductBatch).filter(
+                        ProductBatch.product_name == prod.name,
+                        ProductBatch.status.in_(["active", "depleted"]),
+                    ).order_by(desc(ProductBatch.id)).first()
+                    if target_batch:
+                        target_batch.quantity += r_qty
+                        if target_batch.status == "depleted":
+                            target_batch.status = "active"
+                        target_batch.updated_at = now_dt
+                        _sync_product_active_batch(db, prod)
+
+                    mov_type = "cancellation_restock" if action == "full_cancellation" else "refund_restock"
+                    db.add(InventoryMovement(
+                        product_name=prod.name,
+                        quantity_delta=r_qty,
+                        quantity_after=prod.stock,
+                        movement_type=mov_type,
+                        unit_cost=unit_cogs,
+                        reason=f"{action.replace('_', ' ').title()}: {clean_reason}",
+                        reference=f"{cn_num} / {invoice.invoice_number}",
+                    ))
+                else:
+                    db.add(InventoryMovement(
+                        product_name=prod.name,
+                        quantity_delta=0,
+                        quantity_after=prod.stock,
+                        movement_type="refund_damaged",
+                        unit_cost=unit_cogs,
+                        reason=f"Non-restock return ({clean_reason})",
+                        reference=f"{cn_num} / {invoice.invoice_number}",
+                    ))
+
+            refund_items_payload.append({
+                "item_name": sale_line.item_name,
+                "display_name": sale_line.item_name.capitalize(),
+                "qty": r_qty,
+                "unit_price": float(to_decimal(sale_line.unit_price)),
+                "taxable_value": float(r_taxable),
+                "cgst_amount": float(r_cgst),
+                "sgst_amount": float(r_sgst),
+                "igst_amount": float(r_igst),
+                "tax_amount": float(r_tax),
+                "total": float(r_gross),
+                "total_paise": to_paise(r_gross),
+                "cogs_reversed": float(r_cogs),
+                "restocked": do_restock,
+            })
+
+        # Update Invoice status & refunded balances
+        new_inv_refunded = to_decimal(invoice.refunded_amount) + tot_amount_ref
+        inv_grand = to_decimal(invoice.grand_total)
+        invoice.refunded_amount = min(inv_grand, new_inv_refunded)
+
+        all_lines_done = all(int(s.refunded_qty or 0) >= int(s.qty or 0) for s in sale_lines)
+        if action == "full_cancellation":
+            invoice.status = "cancelled"
+            invoice.refund_status = "cancelled"
+            invoice.cancelled_at = now_dt
+            invoice.cancel_reason = clean_reason[:255]
+        elif all_lines_done or invoice.refunded_amount >= inv_grand:
+            invoice.status = "refunded"
+            invoice.refund_status = "full_refund"
+            invoice.cancelled_at = now_dt
+            invoice.cancel_reason = clean_reason[:255]
+        else:
+            invoice.refund_status = "partial_refund"
+
+        clean_method = str(refund_method or invoice.payment_method or "Cash").strip()
+        if clean_method == "Original Mode":
+            clean_method = invoice.payment_method or "Cash"
+        if clean_method not in REFUND_METHODS:
+            clean_method = invoice.payment_method or "Cash"
+
+        refund_rec = RefundRecord(
+            refund_number=cn_num,
+            invoice_number=invoice.invoice_number,
+            invoice_id=invoice.id,
+            action_type=action,
+            customer_id=invoice.customer_id,
+            customer_name=invoice.customer_name or "Walk-in Customer",
+            reason=clean_reason[:255],
+            refund_method=clean_method,
+            restock_items=1 if do_restock else 0,
+            items_json=json.dumps(refund_items_payload),
+            taxable_refunded=tot_taxable_ref,
+            cgst_refunded=tot_cgst_ref,
+            sgst_refunded=tot_sgst_ref,
+            igst_refunded=tot_igst_ref,
+            total_tax_refunded=tot_tax_ref,
+            total_refund_amount=tot_amount_ref,
+            cogs_reversed=tot_cogs_rev,
+            status="completed",
+            processed_by=str(actor or "Admin")[:100],
+        )
+        db.add(refund_rec)
+        db.flush()
+
+        return {
+            "success": True,
+            "message": f"Processed {action.replace('_', ' ')} ({cn_num}) for invoice {invoice.invoice_number}: ₹{float(tot_amount_ref):.2f} refunded.",
+            "refund": refund_rec.to_dict(),
+            "invoice": invoice.to_dict(),
+        }
+
+
+def get_refunds(limit=100, action_type=None, search=None, start_date=None, end_date=None):
+    """Retrieve Refund & Cancellation ledger along with aggregate financial summary."""
+    with get_db() as db:
+        query = db.query(RefundRecord)
+        if action_type:
+            query = query.filter(RefundRecord.action_type == str(action_type).strip().lower())
+        if search:
+            q = f"%{str(search).strip()}%"
+            query = query.filter(
+                (RefundRecord.refund_number.ilike(q)) |
+                (RefundRecord.invoice_number.ilike(q)) |
+                (RefundRecord.customer_name.ilike(q)) |
+                (RefundRecord.reason.ilike(q))
+            )
+        if start_date:
+            query = query.filter(RefundRecord.created_at >= f"{str(start_date).strip()} 00:00:00")
+        if end_date:
+            query = query.filter(RefundRecord.created_at <= f"{str(end_date).strip()} 23:59:59")
+
+        rows = query.order_by(desc(RefundRecord.id)).limit(min(max(int(limit or 100), 1), 500)).all()
+        items = [r.to_dict() for r in rows]
+
+        tot_refunded = Decimal("0.00")
+        tot_tax_rev = Decimal("0.00")
+        tot_cogs_rev = Decimal("0.00")
+        tot_units = 0
+        cancellations_cnt = 0
+        partial_cnt = 0
+        full_refund_cnt = 0
+
+        for r in items:
+            tot_refunded += to_decimal(r["total_refund_amount"])
+            tot_tax_rev += to_decimal(r["total_tax_refunded"])
+            tot_cogs_rev += to_decimal(r["cogs_reversed"])
+            tot_units += int(r.get("units_refunded", 0))
+            if r["action_type"] == "full_cancellation":
+                cancellations_cnt += 1
+            elif r["action_type"] == "partial_refund":
+                partial_cnt += 1
+            else:
+                full_refund_cnt += 1
+
+        return {
+            "success": True,
+            "refunds": items,
+            "summary": {
+                "total_refunds_count": len(items),
+                "full_cancellations_count": cancellations_cnt,
+                "partial_refunds_count": partial_cnt,
+                "full_refunds_count": full_refund_cnt,
+                "total_refunded_amount": float(tot_refunded),
+                "total_refunded_paise": to_paise(tot_refunded),
+                "total_tax_reversed": float(tot_tax_rev),
+                "total_tax_reversed_paise": to_paise(tot_tax_rev),
+                "total_cogs_reversed": float(tot_cogs_rev),
+                "total_restocked_units": tot_units,
+            },
+        }
+
+
+def get_refund_by_identifier(identifier):
+    """Fetch a single refund/credit note by numeric ID or refund_number (CN-...)."""
+    with get_db() as db:
+        if str(identifier).isdigit():
+            rec = db.query(RefundRecord).filter(RefundRecord.id == int(identifier)).first()
+        else:
+            rec = db.query(RefundRecord).filter(RefundRecord.refund_number == str(identifier or "").strip()).first()
+        return rec.to_dict() if rec else None
+
+
+def cancel_customer_order(invoice_identifier, customer_id, reason="Cancelled by customer"):
+    """Allow an authenticated customer to cancel their own un-refunded order/invoice."""
+    if not customer_id:
+        return {"success": False, "message": "Customer authentication required.", "status": 401}
+
+    with get_db() as db:
+        if str(invoice_identifier).isdigit():
+            inv = db.query(Invoice).filter(Invoice.id == int(invoice_identifier)).first()
+        else:
+            inv = db.query(Invoice).filter(Invoice.invoice_number == str(invoice_identifier or "").strip()).first()
+        if not inv:
+            return {"success": False, "message": "Order invoice not found.", "status": 404}
+        if inv.customer_id != int(customer_id):
+            return {"success": False, "message": "Access denied: invoice belongs to another account.", "status": 403}
+        actor_name = inv.customer_name or f"Customer #{customer_id}"
+        inv_num = inv.invoice_number
+
+    return process_invoice_refund_or_cancel(
+        invoice_identifier=inv_num,
+        action_type="full_cancellation",
+        reason=reason or "Cancelled by customer",
+        refund_method="Original Mode",
+        restock_items=True,
+        actor=actor_name,
+    )
 
 
 def get_suppliers():
